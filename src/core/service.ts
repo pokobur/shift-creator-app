@@ -20,14 +20,10 @@ import { makeXlsx, type CellValue } from '../server/xlsx.ts';
 import { makeSchedulePdf, makeSummaryPdf } from '../server/pdf.ts';
 import type { FacilityData, FacilityRepository } from './repository.ts';
 import type { Mailer } from './mailer.ts';
+import { HttpError } from './errors.ts';
+import { BillingService } from './billingService.ts';
 
-export class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
+export { HttpError };
 
 function escHtml(s: string): string {
   return s
@@ -41,10 +37,36 @@ function escHtml(s: string): string {
 export class AppService {
   private repo: FacilityRepository;
   private mailer: Mailer;
+  billing: BillingService;
 
   constructor(repo: FacilityRepository, mailer: Mailer) {
     this.repo = repo;
     this.mailer = mailer;
+    this.billing = new BillingService(repo, mailer);
+  }
+
+  // ---- 課金・バックアップ（停止中も利用可能） ----
+  async getBillingStatus(uid: string, emailHint?: string) {
+    const { summary } = await this.billing.ensureBilling(uid, emailHint);
+    return summary;
+  }
+
+  async exportBackup(uid: string) {
+    await this.billing.ensureBilling(uid);
+    const data = await this.repo.loadFacility(uid);
+    return {
+      app: 'shift-creator-app',
+      exportedAt: new Date().toISOString(),
+      facilityName: data.facilityName,
+      settings: data.settings,
+      shiftTypes: data.shiftTypes,
+      staff: data.staff,
+      months: data.months,
+      requests: data.requests,
+      actuals: data.actuals,
+      leaveGrants: data.leaveGrants,
+      leaveUsages: data.leaveUsages,
+    };
   }
 
   private ensureMonth(data: FacilityData, month: string): MonthSchedule {
@@ -275,11 +297,13 @@ export class AppService {
 
   // ---- 設定・メール設定 ----
   async getSettings(uid: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     return { facilityName: data.facilityName, settings: data.settings, shiftTypes: data.shiftTypes };
   }
 
   async putSettings(uid: string, body: any) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     if (body.facilityName !== undefined) data.facilityName = body.facilityName;
     if (body.settings) data.settings = body.settings;
@@ -289,6 +313,7 @@ export class AppService {
   }
 
   async getMailConfig(uid: string) {
+    await this.billing.requireActiveBilling(uid);
     const cfg = await this.repo.getMailConfig(uid);
     return {
       configured: Boolean(cfg?.resendApiKey && cfg?.fromEmail),
@@ -299,6 +324,7 @@ export class AppService {
   }
 
   async putMailConfig(uid: string, body: { resendApiKey?: string; fromEmail?: string; appPublicUrl?: string }) {
+    await this.billing.requireActiveBilling(uid);
     const existing = await this.repo.getMailConfig(uid);
     const resendApiKey = body.resendApiKey !== undefined && body.resendApiKey !== '' ? body.resendApiKey.trim() : existing?.resendApiKey ?? '';
     const fromEmail = body.fromEmail !== undefined ? body.fromEmail.trim() : existing?.fromEmail ?? '';
@@ -314,11 +340,13 @@ export class AppService {
 
   // ---- 職員管理 ----
   async listStaff(uid: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     return data.staff;
   }
 
   async createStaff(uid: string, body: any) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const staff: Staff = {
       id: randomUUID(),
@@ -343,6 +371,7 @@ export class AppService {
   }
 
   async updateStaff(uid: string, staffId: string, body: any) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const staff = data.staff.find((s) => s.id === staffId);
     if (!staff) throw new HttpError(404, '職員が見つかりません');
@@ -353,6 +382,7 @@ export class AppService {
   }
 
   async deleteStaffPreview(uid: string, staffId: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const staff = data.staff.find((s) => s.id === staffId);
     if (!staff) throw new HttpError(404, '職員が見つかりません');
@@ -369,6 +399,7 @@ export class AppService {
   }
 
   async deleteStaff(uid: string, staffId: string, pastNames: 'keep' | 'anonymize' = 'anonymize') {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const staff = data.staff.find((s) => s.id === staffId);
     if (!staff) throw new HttpError(404, '職員が見つかりません');
@@ -398,6 +429,7 @@ export class AppService {
   }
 
   async disableLink(uid: string, staffId: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const staff = data.staff.find((s) => s.id === staffId);
     if (!staff) throw new HttpError(404, '職員が見つかりません');
@@ -409,6 +441,7 @@ export class AppService {
   }
 
   async reissueLink(uid: string, staffId: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const staff = data.staff.find((s) => s.id === staffId);
     if (!staff) throw new HttpError(404, '職員が見つかりません');
@@ -423,6 +456,7 @@ export class AppService {
 
   // ---- 有給 ----
   async getStaffLeave(uid: string, staffId: string, asOf?: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const staff = data.staff.find((s) => s.id === staffId);
     if (!staff) throw new HttpError(404, '職員が見つかりません');
@@ -439,6 +473,7 @@ export class AppService {
   }
 
   async addLeaveGrant(uid: string, body: { staffId: string; grantedOn: string; days: number }) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const grant = makeGrant(randomUUID(), body.staffId, body.grantedOn, body.days);
     data.leaveGrants.push(grant);
@@ -447,6 +482,7 @@ export class AppService {
   }
 
   async addLeaveUsage(uid: string, body: { staffId: string; date: string; unit?: 'full' | 'half' | 'hours'; hours?: number | null }) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const usage = {
       id: randomUUID(),
@@ -464,11 +500,13 @@ export class AppService {
 
   // ---- 月・シフト ----
   async listMonths(uid: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     return [...data.months].sort((a, b) => a.month.localeCompare(b.month));
   }
 
   async createMonth(uid: string, body: { month: string; startDate?: string | null; deadline?: string | null }) {
+    await this.billing.requireActiveBilling(uid);
     if (typeof body.month !== 'string' || !/^\d{4}-\d{2}$/.test(body.month)) {
       throw new HttpError(400, '対象月は YYYY-MM 形式で入力してください');
     }
@@ -481,6 +519,7 @@ export class AppService {
   }
 
   async getMonth(uid: string, month: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -499,6 +538,7 @@ export class AppService {
   }
 
   async openMonth(uid: string, month: string, body: { startDate?: string | null; deadline?: string | null }, apiBaseUrl?: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -514,6 +554,7 @@ export class AppService {
   }
 
   async getMonthRequests(uid: string, month: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -532,6 +573,7 @@ export class AppService {
   }
 
   async generateMonth(uid: string, month: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -546,6 +588,7 @@ export class AppService {
   }
 
   async updateCell(uid: string, month: string, staffId: string, date: string, body: any) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -586,6 +629,7 @@ export class AppService {
   }
 
   async confirmMonth(uid: string, month: string, apiBaseUrl?: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -637,6 +681,7 @@ export class AppService {
   }
 
   async unconfirmMonth(uid: string, month: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -657,6 +702,7 @@ export class AppService {
   }
 
   async aggregateMonth(uid: string, month: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -675,6 +721,7 @@ export class AppService {
   }
 
   async getActuals(uid: string, month: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -682,6 +729,7 @@ export class AppService {
   }
 
   async updateActual(uid: string, month: string, staffId: string, date: string, body: any) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -712,6 +760,7 @@ export class AppService {
   }
 
   async getSummary(uid: string, month: string) {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -730,6 +779,7 @@ export class AppService {
     kind: string,
     sourceParam?: string | null,
   ): Promise<{ buffer: Buffer; contentType: string; fileName: string; disposition: 'attachment' | 'inline' }> {
+    await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
@@ -897,6 +947,10 @@ export class AppService {
   private async resolveStaffByToken(token: string): Promise<{ uid: string; data: FacilityData; staff: Staff }> {
     const hit = await this.repo.resolveLinkToken(token);
     if (!hit) throw new HttpError(404, 'リンクが無効です');
+    const { summary } = await this.billing.ensureBilling(hit.uid);
+    if (!summary.accessAllowed) {
+      throw new HttpError(403, '現在この施設のご利用が停止されています。施設の管理者へお問い合わせください。', 'BILLING_SUSPENDED');
+    }
     const data = await this.repo.loadFacility(hit.uid);
     const staff = data.staff.find((s) => s.id === hit.staffId && s.linkToken === token && s.linkEnabled);
     if (!staff) throw new HttpError(404, 'リンクが無効です');

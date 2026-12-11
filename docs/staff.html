@@ -121,7 +121,12 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const json = await res.json().catch(() => null);
-  if (!res.ok) throw new Error((json && json.error) || String(res.status));
+  if (!res.ok) {
+    const err = new Error((json && json.error) || String(res.status));
+    err.status = res.status;
+    err.code = json && json.code;
+    throw err;
+  }
   return json;
 }
 
@@ -150,7 +155,11 @@ async function init() {
     }
     loadLeave();
   } catch (e) {
-    $('err').textContent = 'このリンクは無効です。施設の担当者にご連絡ください。';
+    if (e && (e.code === 'BILLING_SUSPENDED' || e.status === 403)) {
+      $('err').textContent = '現在この施設のご利用が停止されています。施設の管理者へお問い合わせください。';
+    } else {
+      $('err').textContent = 'このリンクは無効です。施設の担当者にご連絡ください。';
+    }
     $('monthPick').style.display = 'none';
     $('leaveSection').style.display = 'none';
   }

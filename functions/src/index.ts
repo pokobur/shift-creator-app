@@ -1,9 +1,20 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { logger } from 'firebase-functions/v2';
 import { onRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { ResendMailer } from './_shared/core/mailer.ts';
 import { AppService, HttpError } from './_shared/core/service.ts';
 import { FirestoreFacilityRepo } from './firestoreRepo.ts';
+import {
+  STRIPE_PRICE_MONTHLY,
+  STRIPE_PRICE_YEARLY,
+  STRIPE_SECRET_KEY,
+  STRIPE_WEBHOOK_SECRET,
+  createCheckoutSessionForUid,
+  createPortalSessionForUid,
+  handleStripeWebhook,
+} from './stripeHandlers.ts';
 
 initializeApp();
 
@@ -36,7 +47,7 @@ function resolveApiBaseUrl(req: { headers: Record<string, unknown>; protocol?: s
   return `${proto}://${host}${base}`;
 }
 
-async function verifyUid(authHeader: unknown): Promise<string> {
+async function verifyAuth(authHeader: unknown): Promise<{ uid: string; email?: string }> {
   if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
     throw new HttpError(401, 'ログインが必要です');
   }
@@ -45,7 +56,10 @@ async function verifyUid(authHeader: unknown): Promise<string> {
   try {
     const decoded = await getAuth().verifyIdToken(idToken);
     if (!decoded.uid) throw new HttpError(401, '認証情報が不正です');
-    return decoded.uid;
+    return {
+      uid: decoded.uid,
+      ...(typeof decoded.email === 'string' ? { email: decoded.email } : {}),
+    };
   } catch {
     throw new HttpError(401, 'セッションの有効期限が切れました。再度ログインしてください');
   }
@@ -57,6 +71,7 @@ export const api = onRequest(
     cors: true,
     memory: '512MiB',
     timeoutSeconds: 60,
+    secrets: [STRIPE_SECRET_KEY, STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY],
   },
   async (req, res) => {
     try {
@@ -97,9 +112,36 @@ export const api = onRequest(
       }
 
       // ---- 管理側（Firebase Auth 必須・自施設データ限定） ----
-      const uid = await verifyUid(req.headers.authorization);
+      const { uid, email } = await verifyAuth(req.headers.authorization);
       const apiBaseUrl = resolveApiBaseUrl(req as any);
 
+      // 課金・バックアップ（停止中も利用可能）
+      if (path === '/api/billing/status' && method === 'GET') {
+        res.status(200).json(await service.getBillingStatus(uid, email));
+        return;
+      }
+      if (path === '/api/billing/checkout' && method === 'POST') {
+        const plan = body.plan === 'yearly' ? 'yearly' : body.plan === 'monthly' ? 'monthly' : null;
+        if (!plan) throw new HttpError(400, 'プランの指定が不正です');
+        const returnUrl = typeof body.returnUrl === 'string' ? body.returnUrl : undefined;
+        res.status(200).json(
+          await createCheckoutSessionForUid({ service, repo, uid, emailHint: email, plan, returnUrl }),
+        );
+        return;
+      }
+      if (path === '/api/billing/portal' && method === 'POST') {
+        const returnUrl = typeof body.returnUrl === 'string' ? body.returnUrl : undefined;
+        res.status(200).json(
+          await createPortalSessionForUid({ service, uid, emailHint: email, returnUrl }),
+        );
+        return;
+      }
+      if (path === '/api/backup' && method === 'GET') {
+        res.status(200).json(await service.exportBackup(uid));
+        return;
+      }
+
+      // 以下は通常業務（requireActiveBilling によりサーバー側で契約状態チェック）
       if (path === '/api/settings' && method === 'GET') {
         res.status(200).json(await service.getSettings(uid));
         return;
@@ -235,10 +277,36 @@ export const api = onRequest(
       throw new HttpError(404, 'not found');
     } catch (e) {
       if (e instanceof HttpError) {
-        res.status(e.status).json({ error: e.message });
+        res.status(e.status).json({
+          error: e.message,
+          ...(e.code ? { code: e.code } : {}),
+          ...(e.details !== undefined ? { details: e.details } : {}),
+        });
         return;
       }
       res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
     }
+  },
+);
+
+export const stripeWebhook = onRequest(
+  {
+    region: 'asia-northeast1',
+    secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY],
+  },
+  async (req, res) => {
+    await handleStripeWebhook({ service, repo, req, res });
+  },
+);
+
+export const sendTrialReminderEmails = onSchedule(
+  {
+    region: 'asia-northeast1',
+    schedule: '0 9 * * *',
+    timeZone: 'Asia/Tokyo',
+  },
+  async () => {
+    const stats = await service.billing.runDailyTrialReminderSweep(Date.now());
+    logger.info('Daily trial reminder sweep finished', stats);
   },
 );

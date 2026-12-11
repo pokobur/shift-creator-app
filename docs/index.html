@@ -47,6 +47,14 @@
   .legend-box { display: inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border: 1px solid #ccc; }
   dialog { border: 1px solid #bbb; border-radius: 8px; padding: 16px; max-width: 680px; width: 92vw; }
   dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+  .banner { border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid #ccc; }
+  .banner-info { background: #eef6ee; border-color: #9ec8a4; }
+  .banner-warn { background: #fff5e6; border-color: #e2b878; }
+  .banner-danger { background: #fdeeee; border-color: #dfa0a0; }
+  .plans-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 8px; }
+  .plan-card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; background: #fff; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+  .plan-card.recommended { border: 2px solid #5f9e6e; background: #f8fcf8; }
+  .price-big { font-size: 20px; font-weight: bold; color: #366a42; margin: 4px 0; }
 </style>
 </head>
 <body>
@@ -100,6 +108,9 @@
     </div>
     <p class="muted" id="loginFacilityHint">1施設1アカウントでログインします。自施設のデータのみにアクセスできます。</p>
   </section>
+
+  <div id="billingBanner" style="display:none"></div>
+  <section id="billingSuspendedView" style="display:none"></section>
 
   <section id="monthsView" style="display:none">
     <h2>月一覧</h2>
@@ -184,12 +195,14 @@
       <div class="row"><span id="mailConfigStatus" class="muted"></span></div>
       <div class="row"><label>Resend APIキー <input id="mailResendKey" type="password" style="width:300px" placeholder="変更する場合のみ入力（re_...）"></label></div>
       <div class="row"><label>送信元メールアドレス（From） <input id="mailFromEmail" style="width:300px" placeholder="シフトクリエイター <noreply@example.com>"></label></div>
-      <div class="row"><label>職員ページの公開URL（ベース） <input id="mailPublicUrl" style="width:360px" placeholder="https://username.github.io/shift-creator-app"></label></div>
+      <div class="row"><label>職員ページの公開URL（ベース） <input id="mailPublicUrl" style="width:360px" placeholder="https://shift-creator-app.plyo.blog"></label></div>
       <div class="row">
         <button class="primary" id="saveMailConfigBtn">メール設定を保存</button>
         <span class="muted" id="mailConfigMsg"></span>
       </div>
     </div>
+
+    <div id="billingSettingsSection" class="box" style="margin-top:16px"></div>
   </section>
 
   <section id="leaveView" style="display:none">
@@ -344,6 +357,9 @@ let currentMonth = null;
 let currentData = null;
 let cachedSettingsRes = null;
 let cachedMailConfig = null;
+let billingSummary = null;
+let billingBusyAction = null;
+let billingNoticeMsg = '';
 
 function defaultPublicBase() {
   return location.origin + location.pathname.replace(/\/[^/]*$/, '');
@@ -450,8 +466,11 @@ async function initFirebaseApp() {
     currentUser = user;
     if (user) {
       $('loginErr').textContent = '';
-      show('months');
+      void handlePostAuthEntry();
     } else {
+      billingSummary = null;
+      $('billingBanner').style.display = 'none';
+      $('billingSuspendedView').style.display = 'none';
       $('nav').style.display = 'none';
       for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
       $('loginView').style.display = '';
@@ -482,15 +501,270 @@ async function api(method, path, body) {
     $('loginErr').textContent = 'セッションが切れました。再度ログインしてください。';
     throw new Error('セッションが切れました');
   }
+  if (res.status === 402 || (json && json.code === 'BILLING_SUSPENDED')) {
+    await refreshBillingAndRoute();
+    throw new Error((json && json.error) || '無料トライアルまたは有料プランの有効期限が切れています');
+  }
   if (!res.ok) throw new Error((json && json.error) || String(res.status));
   return json;
 }
 
+function formatBillingDate(ms) {
+  if (!ms || !Number.isFinite(ms)) return '未設定';
+  return new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).format(new Date(ms));
+}
+
+function planCardsHtml(busy) {
+  return `<div class="plans-grid">
+    <div class="plan-card">
+      <div>
+        <div class="muted">毎月お支払い</div>
+        <strong>月額プラン</strong>
+        <div class="price-big">1,400円 <span class="muted">／月・1施設（税込）</span></div>
+        <div class="muted">いつでも解約でき、解約後も当月の満了日までそのまま使えます。</div>
+      </div>
+      <button data-plan="monthly" ${busy ? 'disabled' : ''}>${busy === 'monthly' ? '決済画面を開いています…' : '月額プランで申し込む'}</button>
+    </div>
+    <div class="plan-card recommended">
+      <div>
+        <span class="badge" style="background:#5f9e6e;color:#fff;border-color:#5f9e6e">年間契約でお得（約34%OFF）</span>
+        <div><strong>年間プラン</strong></div>
+        <div class="price-big">11,000円 <span class="muted">／年・1施設（税込）</span></div>
+        <div class="muted">1か月あたり約917円（税込）。年度単位でのご利用におすすめです。</div>
+      </div>
+      <button class="primary" data-plan="yearly" ${busy ? 'disabled' : ''}>${busy === 'yearly' ? '決済画面を開いています…' : '年間プランで申し込む'}</button>
+    </div>
+  </div>`;
+}
+
+async function startCheckout(plan) {
+  billingBusyAction = plan;
+  renderBillingViews();
+  try {
+    const r = await api('POST', '/api/billing/checkout', { plan, returnUrl: defaultPublicBase() });
+    if (r && r.url) location.href = r.url;
+  } catch (e) {
+    alert('決済画面を開けませんでした: ' + e.message);
+  } finally {
+    billingBusyAction = null;
+    renderBillingViews();
+  }
+}
+
+async function openPortal() {
+  billingBusyAction = 'portal';
+  renderBillingViews();
+  try {
+    const r = await api('POST', '/api/billing/portal', { returnUrl: defaultPublicBase() });
+    if (r && r.url) location.href = r.url;
+  } catch (e) {
+    alert('契約管理画面を開けませんでした: ' + e.message);
+  } finally {
+    billingBusyAction = null;
+    renderBillingViews();
+  }
+}
+
+async function downloadBackup() {
+  try {
+    const payload = await api('GET', '/api/backup');
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const d = new Date();
+    const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `シフトクリエイター_バックアップ_${ymd}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    alert('バックアップの書き出しに失敗しました: ' + e.message);
+  }
+}
+
+function bindBillingActionButtons(container) {
+  container.querySelectorAll('[data-plan]').forEach((b) =>
+    b.addEventListener('click', () => void startCheckout(b.dataset.plan)),
+  );
+  const portalBtn = container.querySelector('[data-portal]');
+  if (portalBtn) portalBtn.addEventListener('click', () => void openPortal());
+  const backupBtn = container.querySelector('[data-backup]');
+  if (backupBtn) backupBtn.addEventListener('click', () => void downloadBackup());
+  const goSetBtn = container.querySelector('[data-go-billing]');
+  if (goSetBtn) {
+    goSetBtn.addEventListener('click', async () => {
+      await show('settings');
+      const sec = $('billingSettingsSection');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth' });
+    });
+  }
+}
+
+function renderBillingBanner(b) {
+  const el = $('billingBanner');
+  if (!b || !b.accessAllowed || b.isExempt || (!b.showBanner && !billingNoticeMsg)) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  el.style.display = '';
+  if (billingNoticeMsg && !b.showBanner) {
+    el.innerHTML = `<div class="banner banner-info"><span>${escHtml(billingNoticeMsg)}</span><button id="dismissBillingMsgBtn">閉じる</button></div>`;
+    $('dismissBillingMsgBtn').addEventListener('click', () => { billingNoticeMsg = ''; renderBillingBanner(billingSummary); });
+    return;
+  }
+  if (b.bannerLevel === 'past_due') {
+    el.innerHTML = `<div class="banner banner-danger">
+      <span><strong>お支払いの確認ができませんでした（再試行中も引き続きご利用いただけます）。</strong>カード情報をご確認ください。</span>
+      <button class="danger" data-portal ${billingBusyAction ? 'disabled' : ''}>${billingBusyAction === 'portal' ? '開いています…' : 'お支払い方法を更新'}</button>
+    </div>`;
+  } else if (b.bannerLevel === 'cancel_scheduled') {
+    el.innerHTML = `<div class="banner banner-warn">
+      <span><strong>ご契約は解約予約済みです（満了日：${escHtml(formatBillingDate(b.currentPeriodEnd))} まで利用可能／翌日から停止）。</strong></span>
+      <button data-portal ${billingBusyAction ? 'disabled' : ''}>${billingBusyAction === 'portal' ? '開いています…' : '契約管理（Stripe）'}</button>
+    </div>`;
+  } else {
+    const urgent = b.bannerLevel === 'trial_today' || b.bannerLevel === 'trial_7d';
+    const endDate = formatBillingDate(b.trialEndsAt);
+    const msg = b.bannerLevel === 'trial_today'
+      ? `本日（${endDate}）で無料トライアル期間が終了します。継続利用には有料プランへのお申し込みが必要です。`
+      : `無料トライアル終了まであと${b.daysRemaining}日です（終了日：${endDate}）。`;
+    el.innerHTML = `<div class="banner ${urgent ? 'banner-warn' : 'banner-info'}">
+      <span><strong>${escHtml(msg)}</strong></span>
+      <button class="primary" data-go-billing>プランを確認・申し込む</button>
+    </div>`;
+  }
+  bindBillingActionButtons(el);
+}
+
+function renderBillingSuspended(b) {
+  const el = $('billingSuspendedView');
+  const reasonText = b.suspendReason === 'canceled'
+    ? `有料プランのご契約期間（${formatBillingDate(b.currentPeriodEnd)}）が満了しました。`
+    : b.suspendReason === 'unpaid'
+      ? 'お支払いの再試行が完了しなかったため、現在ご利用を停止しています。'
+      : `6か月間の無料トライアル期間（${formatBillingDate(b.trialEndsAt)}）が終了しました。`;
+
+  el.innerHTML = `
+    <h2>現在ご利用が停止されています</h2>
+    <p>${escHtml(reasonText)}</p>
+    <p class="muted">これまで登録した職員情報・体制表・有給履歴・実績データはそのまま保持されています。有料プランへお申し込みいただくと、すぐに続きからご利用いただけます。</p>
+    <div class="box">ログイン中のアカウント：<strong>${escHtml(currentUser ? currentUser.email : '')}</strong></div>
+    ${billingNoticeMsg ? `<div class="notice">${escHtml(billingNoticeMsg)}</div>` : ''}
+    ${b.suspendReason === 'unpaid' && b.hasStripeCustomer ? `<div class="box"><p>お支払い方法を更新すると利用を再開できます。</p><button class="primary" data-portal ${billingBusyAction ? 'disabled' : ''}>${billingBusyAction === 'portal' ? '開いています…' : 'お支払い方法を更新（Stripe）'}</button></div>` : ''}
+    <h3>1. 有料プランを申し込んで利用を再開する</h3>
+    ${planCardsHtml(billingBusyAction)}
+    <h3 style="margin-top:16px">2. データのバックアップを書き出す</h3>
+    <p class="muted">登録済みの職員・体制表・有給履歴・実績データを JSON ファイルとして保存できます。</p>
+    <button data-backup>データのバックアップを書き出す（JSON）</button>
+    <div class="row" style="margin-top:16px">
+      <button id="suspConnBtn">接続設定</button>
+      <button id="suspLogoutBtn">ログアウト</button>
+    </div>`;
+  bindBillingActionButtons(el);
+  $('suspConnBtn').addEventListener('click', () => showConnScreen(true));
+  $('suspLogoutBtn').addEventListener('click', async () => { if (fbAuth) await signOut(fbAuth); });
+}
+
+function renderBillingSettings(b) {
+  const el = $('billingSettingsSection');
+  if (!el || !b) return;
+  const statusLabel = b.isExempt
+    ? '開発者免除アカウント（常時利用可能）'
+    : b.effectiveStatus === 'active'
+      ? (b.cancelAtPeriodEnd ? '有料プラン契約中（解約予約済み）' : '有料プラン契約中')
+      : b.effectiveStatus === 'past_due'
+        ? 'お支払い再試行中（利用継続中）'
+        : '無料トライアル中';
+  const planLabel = b.plan === 'yearly'
+    ? '年間プラン（11,000円／年・税込）'
+    : b.plan === 'monthly'
+      ? '月額プラン（1,400円／月・税込）'
+      : '';
+  let detailHtml = '';
+  if (b.isExempt) {
+    detailHtml = '<p class="muted">このアカウントは開発者免除設定により、トライアル期限や課金状態に関わらず常時ご利用いただけます（終了通知の対象外です）。</p>';
+  } else if (b.effectiveStatus === 'trialing') {
+    detailHtml = `<p class="muted">無料トライアル期間：${escHtml(formatBillingDate(b.trialStartedAt))} 〜 ${escHtml(formatBillingDate(b.trialEndsAt))}（残り ${b.daysRemaining} 日）。カード登録なし・自動課金はありません。</p>${planCardsHtml(billingBusyAction)}`;
+  } else {
+    detailHtml = `<p class="muted">${b.cancelAtPeriodEnd ? `満了日（${escHtml(formatBillingDate(b.currentPeriodEnd))}）まで引き続きご利用いただけます。翌日以降は停止画面へ切り替わります。` : `次回更新日（支払済み期間の満了日）：${escHtml(formatBillingDate(b.currentPeriodEnd))}`}</p>` +
+      (b.hasStripeCustomer ? `<button class="primary" data-portal ${billingBusyAction ? 'disabled' : ''}>${billingBusyAction === 'portal' ? 'Stripe管理画面を開いています…' : '解約・カード変更・請求書確認（Stripe）'}</button>` : '');
+  }
+  el.innerHTML = `<h3>ご利用プラン・お支払い</h3>
+    <div class="row"><strong>${escHtml(statusLabel)}</strong>${planLabel ? `<span class="badge">${escHtml(planLabel)}</span>` : ''}</div>
+    ${detailHtml}
+    <div style="margin-top:10px"><button data-backup>データのバックアップを書き出す（JSON）</button></div>`;
+  bindBillingActionButtons(el);
+}
+
+function renderBillingViews() {
+  if (!billingSummary) return;
+  if (!billingSummary.accessAllowed) {
+    $('nav').style.display = 'none';
+    $('billingBanner').style.display = 'none';
+    $('loginView').style.display = 'none';
+    for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
+    $('billingSuspendedView').style.display = '';
+    renderBillingSuspended(billingSummary);
+  } else {
+    $('billingSuspendedView').style.display = 'none';
+    renderBillingBanner(billingSummary);
+    renderBillingSettings(billingSummary);
+  }
+}
+
+async function refreshBillingAndRoute(targetView) {
+  const b = await api('GET', '/api/billing/status');
+  billingSummary = b;
+  renderBillingViews();
+  if (b.accessAllowed && targetView) {
+    await show(targetView);
+  }
+  return b;
+}
+
+async function handlePostAuthEntry() {
+  const params = new URLSearchParams(location.search);
+  const billingParam = params.get('billing');
+  if (billingParam) {
+    history.replaceState(null, '', location.pathname);
+    if (billingParam === 'cancel') billingNoticeMsg = 'お申し込みはキャンセルされました。';
+    if (billingParam === 'portal_return') billingNoticeMsg = 'ご契約情報の画面から戻りました。';
+    if (billingParam === 'success') {
+      billingNoticeMsg = 'お申し込みありがとうございます。ご契約状態を反映しています…';
+      for (let i = 0; i < 6; i++) {
+        const b = await refreshBillingAndRoute();
+        if (b.effectiveStatus === 'active') {
+          billingNoticeMsg = '有料プランが有効になりました。引き続きご利用いただけます。';
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  }
+  const b = await refreshBillingAndRoute();
+  if (b.accessAllowed) show('months');
+}
+
 function show(view) {
+  if (billingSummary && !billingSummary.accessAllowed) {
+    renderBillingViews();
+    return;
+  }
   $('connView').style.display = 'none';
   $('loginView').style.display = 'none';
+  $('billingSuspendedView').style.display = 'none';
   for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = v === view ? '' : 'none';
   $('nav').style.display = '';
+  renderBillingBanner(billingSummary);
   if (view === 'months') loadMonths();
   if (view === 'staff') loadStaff();
   if (view === 'settings') loadSettings();
@@ -1196,6 +1470,7 @@ async function loadSettings() {
   $('mailResendKey').value = '';
   $('mailFromEmail').value = mCfg.fromEmail || '';
   $('mailPublicUrl').value = mCfg.appPublicUrl || defaultPublicBase();
+  renderBillingSettings(billingSummary);
 }
 
 $('saveSettingsBtn').addEventListener('click', async () => {

@@ -11,6 +11,19 @@ import type {
   Staff,
   StaffRequest,
 } from '../domain/types.ts';
+import type { BillingDoc, ReminderMilestone } from '../domain/billing.ts';
+
+export interface BillingMailLogEntry {
+  uid: string;
+  email: string;
+  milestone: ReminderMilestone;
+  status: 'sent' | 'skipped' | 'failed';
+  reason?: string;
+  errorMessage?: string;
+  subject: string;
+  trialEndsAt: number;
+  at: number;
+}
 
 export interface FacilityMailConfig {
   resendApiKey: string;
@@ -46,6 +59,23 @@ export interface FacilityRepository {
     contentType: string,
     buf: Buffer,
   ): Promise<string | null>;
+  getBillingDoc(uid: string): Promise<BillingDoc | null>;
+  saveBillingDoc(uid: string, doc: BillingDoc): Promise<void>;
+  getExemptUids(): Promise<Set<string>>;
+  findUidByStripeCustomerId(customerId: string): Promise<string | null>;
+  listTrialingBillingDocs(): Promise<BillingDoc[]>;
+  recordBillingMailLog(
+    uid: string,
+    milestone: ReminderMilestone,
+    entry: BillingMailLogEntry,
+  ): Promise<void>;
+  claimWebhookEvent(eventId: string, type: string): Promise<'process' | 'duplicate'>;
+  finishWebhookEvent(
+    eventId: string,
+    type: string,
+    status: 'processed' | 'ignored' | 'error',
+    detail?: string,
+  ): Promise<void>;
 }
 
 export function defaultFacilitySettings(): FacilitySettings {
@@ -88,6 +118,10 @@ export class MemoryMultiFacilityRepo implements FacilityRepository {
   private facilities = new Map<string, FacilityData>();
   private mailConfigs = new Map<string, FacilityMailConfig>();
   private tokenIndex = new Map<string, { uid: string; staffId: string; enabled: boolean }>();
+  private billingDocs = new Map<string, BillingDoc>();
+  exemptUids = new Set<string>();
+  billingMailLogs = new Map<string, BillingMailLogEntry>();
+  webhookEvents = new Map<string, { id: string; type: string; status: string; detail?: string }>();
   artifacts = new Map<string, { contentType: string; buf: Buffer }>();
 
   async loadFacility(uid: string): Promise<FacilityData> {
@@ -143,5 +177,59 @@ export class MemoryMultiFacilityRepo implements FacilityRepository {
     const path = `facilities/${uid}/exports/${month}/${fileName}`;
     this.artifacts.set(path, { contentType, buf });
     return path;
+  }
+
+  async getBillingDoc(uid: string): Promise<BillingDoc | null> {
+    const doc = this.billingDocs.get(uid);
+    return doc ? structuredClone(doc) : null;
+  }
+
+  async saveBillingDoc(uid: string, doc: BillingDoc): Promise<void> {
+    this.billingDocs.set(uid, structuredClone(doc));
+  }
+
+  async getExemptUids(): Promise<Set<string>> {
+    return new Set(this.exemptUids);
+  }
+
+  async findUidByStripeCustomerId(customerId: string): Promise<string | null> {
+    for (const [uid, doc] of this.billingDocs.entries()) {
+      if (doc.stripeCustomerId === customerId) return uid;
+    }
+    return null;
+  }
+
+  async listTrialingBillingDocs(): Promise<BillingDoc[]> {
+    const out: BillingDoc[] = [];
+    for (const doc of this.billingDocs.values()) {
+      if (doc.status === 'trialing') out.push(structuredClone(doc));
+    }
+    return out;
+  }
+
+  async recordBillingMailLog(
+    uid: string,
+    milestone: ReminderMilestone,
+    entry: BillingMailLogEntry,
+  ): Promise<void> {
+    this.billingMailLogs.set(`${uid}_${milestone}`, structuredClone(entry));
+  }
+
+  async claimWebhookEvent(eventId: string, type: string): Promise<'process' | 'duplicate'> {
+    const existing = this.webhookEvents.get(eventId);
+    if (existing && (existing.status === 'processed' || existing.status === 'ignored')) {
+      return 'duplicate';
+    }
+    this.webhookEvents.set(eventId, { id: eventId, type, status: 'processing' });
+    return 'process';
+  }
+
+  async finishWebhookEvent(
+    eventId: string,
+    type: string,
+    status: 'processed' | 'ignored' | 'error',
+    detail?: string,
+  ): Promise<void> {
+    this.webhookEvents.set(eventId, { id: eventId, type, status, ...(detail ? { detail } : {}) });
   }
 }

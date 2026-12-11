@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { getFirestore, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import type { ActualCell, Staff } from './_shared/domain/types.ts';
+import type { BillingDoc, ReminderMilestone } from './_shared/domain/billing.ts';
 import {
   emptyFacilityData,
   hashLinkToken,
+  type BillingMailLogEntry,
   type FacilityData,
   type FacilityMailConfig,
   type FacilityRepository,
@@ -208,5 +210,79 @@ export class FirestoreFacilityRepo implements FacilityRepository {
       createdAt: new Date().toISOString(),
     });
     return storagePath;
+  }
+
+  async getBillingDoc(uid: string): Promise<BillingDoc | null> {
+    const snap = await this.facRef(uid).collection('billing').doc('status').get();
+    return snap.exists ? (snap.data() as BillingDoc) : null;
+  }
+
+  async saveBillingDoc(uid: string, doc: BillingDoc): Promise<void> {
+    await this.facRef(uid).collection('billing').doc('status').set(stripUndefined(doc));
+  }
+
+  async getExemptUids(): Promise<Set<string>> {
+    const snap = await this.db.collection('config').doc('billing').get();
+    if (!snap.exists) return new Set<string>();
+    const raw = snap.data() as { exemptUids?: unknown } | undefined;
+    const out = new Set<string>();
+    if (Array.isArray(raw?.exemptUids)) {
+      for (const item of raw.exemptUids) {
+        if (typeof item === 'string' && item.trim()) out.add(item.trim());
+      }
+    }
+    return out;
+  }
+
+  async findUidByStripeCustomerId(customerId: string): Promise<string | null> {
+    if (!customerId) return null;
+    const snap = await this.db
+      .collectionGroup('billing')
+      .where('stripeCustomerId', '==', customerId)
+      .limit(1)
+      .get();
+    if (snap.empty) return null;
+    return snap.docs[0]!.ref.parent.parent?.id ?? null;
+  }
+
+  async listTrialingBillingDocs(): Promise<BillingDoc[]> {
+    const snap = await this.db.collectionGroup('billing').where('status', '==', 'trialing').get();
+    return snap.docs.map((d) => d.data() as BillingDoc);
+  }
+
+  async recordBillingMailLog(
+    uid: string,
+    milestone: ReminderMilestone,
+    entry: BillingMailLogEntry,
+  ): Promise<void> {
+    await this.db
+      .collection('billing_mail_logs')
+      .doc(`${uid}_${milestone}`)
+      .set(stripUndefined(entry));
+  }
+
+  async claimWebhookEvent(eventId: string, type: string): Promise<'process' | 'duplicate'> {
+    const ref = this.db.collection('stripe_webhook_events').doc(eventId);
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const st = snap.exists ? snap.data()?.status : null;
+      if (st === 'processed' || st === 'ignored') {
+        return 'duplicate' as const;
+      }
+      tx.set(ref, { id: eventId, type, status: 'processing', startedAt: Date.now() });
+      return 'process' as const;
+    });
+  }
+
+  async finishWebhookEvent(
+    eventId: string,
+    type: string,
+    status: 'processed' | 'ignored' | 'error',
+    detail?: string,
+  ): Promise<void> {
+    await this.db
+      .collection('stripe_webhook_events')
+      .doc(eventId)
+      .set(stripUndefined({ id: eventId, type, status, detail, finishedAt: Date.now() }));
   }
 }

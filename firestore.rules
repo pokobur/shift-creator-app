@@ -63,9 +63,25 @@ service cloud.firestore {
     // Document ID: docId (e.g., 'mailConfig')
     // Fields: Resend API key & mailConfig (Admin SDK ONLY - never client accessible)
     //
+    // Subcollection: /facilities/{uid}/billing/{docId}
+    // Document ID: docId (e.g., 'status')
+    // Fields: Stripe billing & trial/subscription state (owner read-only; Admin SDK writes)
+    //
     // Collection: /linkTokens/{tokenHash}
     // Document ID: SHA-256 hash of staff private link token
     // Fields: facility uid & staffId mapping (Admin SDK ONLY - never client accessible)
+    //
+    // Collection: /config/{docId}
+    // Document ID: docId (e.g., 'billing')
+    // Fields: exemptUids developer exemption list & global config (Admin SDK ONLY - never client accessible)
+    //
+    // Collection: /stripe_webhook_events/{eventId}
+    // Document ID: Stripe event ID
+    // Fields: webhook idempotency lock state (Admin SDK ONLY - never client accessible)
+    //
+    // Collection: /billing_mail_logs/{logId}
+    // Document ID: logId
+    // Fields: trial expiry reminder email audit log (Admin SDK ONLY - never client accessible)
     //
     // ===============================================================
 
@@ -143,10 +159,33 @@ service cloud.firestore {
       match /private/{docId} {
         allow read, write: if false;
       }
+
+      // Billing & trial/subscription state (e.g., /facilities/{uid}/billing/status):
+      // Owner read-only; all mutations via Cloud Functions (Admin SDK).
+      match /billing/{docId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
     }
 
     // Staff private link lookup index: Admin SDK only.
     match /linkTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    // Global application/billing config (e.g., /config/billing with exemptUids):
+    // Must NEVER be readable or writable from clients.
+    match /config/{docId} {
+      allow read, write: if false;
+    }
+
+    // Stripe webhook idempotency locks: Admin SDK only.
+    match /stripe_webhook_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Trial expiry reminder email audit logs: Admin SDK only.
+    match /billing_mail_logs/{logId} {
       allow read, write: if false;
     }
 
