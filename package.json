@@ -1,0 +1,1 @@
+{"dependencies":{"pdfkit":"^0.15.0"},"description":"シフトクリエイター（shift-creator-app）。要件定義書 v1.1 に基づく。","engines":{"node":">=22"},"name":"shift-creator-app","private":true,"scripts":{"test":"node --test \"tests/*.test.ts\"","serve":"node src/server/index.ts"},"type":"module","version":"0.1.0","devDependencies":{"@types/node":"^26.6.11","@types/pdfkit":"^0.17.7"}}

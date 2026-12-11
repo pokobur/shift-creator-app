@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>シフトクリエイター｜シフト希望・確認ページ</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; margin: 0; background: #f7f7f5; color: #222; }
+  header { background: #5f9e6e; color: #fff; padding: 12px 16px; }
+  header h1 { font-size: 16px; margin: 0; }
+  main { padding: 12px; max-width: 640px; margin: 0 auto; }
+  section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .day { display: flex; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; flex-wrap: wrap; }
+  .day .d { min-width: 78px; font-size: 13px; }
+  select, input, textarea { padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; max-width: 100%; font-size: 14px; }
+  .times { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  button { cursor: pointer; padding: 7px 14px; border: 1px solid #bbb; border-radius: 6px; background: #fff; }
+  button.primary { background: #5f9e6e; color: #fff; border-color: #5f9e6e; width: 100%; font-size: 15px; padding: 10px; }
+  .muted { color: #666; font-size: 12px; }
+  .notice { background: #fff9e6; border: 1px solid #e6d39a; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 13px; }
+  .err { color: #a33; }
+  .shift { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+  .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 12px; border: 1px solid #ccc; }
+  .badge-off { background: #eef2ee; border-color: #b7cbb7; }
+  .badge-leave { background: #fdeeda; border-color: #e4ba86; }
+  .badge-available { background: #e8f2fc; border-color: #a9c7ea; }
+</style>
+</head>
+<body>
+<header><h1 id="title">シフトクリエイター</h1></header>
+<main>
+  <p class="err" id="err"></p>
+
+  <section id="monthPick">
+    <h2>対象月</h2>
+    <select id="monthSelect" style="width:100%"></select>
+  </section>
+
+  <section id="requestSection" style="display:none">
+    <h2>希望の入力</h2>
+    <p class="muted" id="deadlineInfo"></p>
+    <div id="days"></div>
+    <p>備考（理由や事情があれば）<br><textarea id="note" rows="3" style="width:100%"></textarea></p>
+    <button class="primary" id="submitBtn">提出する</button>
+    <p class="muted" id="submitMsg"></p>
+  </section>
+
+  <section id="readonlyRequestSection" style="display:none">
+    <h2 id="readonlyReqTitle">提出した希望の確認</h2>
+    <div id="readonlyReqNotice" class="notice"></div>
+    <div id="readonlyReqList"></div>
+    <p class="muted" id="readonlyReqNote"></p>
+  </section>
+
+  <section id="scheduleSection" style="display:none">
+    <h2>確定シフト</h2>
+    <div id="mySchedule"></div>
+  </section>
+
+  <section id="leaveSection">
+    <h2>有給</h2>
+    <div id="leaveInfo"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const STATUS_JA = { collecting: '希望収集中', editing: '調整中（未確定）', confirmed: '確定済み', aggregated: '集計済み' };
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+
+function isAllowedApiOrigin(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol === 'https:' && (u.hostname.endsWith('.cloudfunctions.net') || u.hostname.endsWith('.a.run.app'))) {
+      return u.origin + u.pathname.replace(/\/$/, '');
+    }
+    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) {
+      return u.origin + u.pathname.replace(/\/$/, '');
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
+function resolveApiBase() {
+  const fromQuery = new URLSearchParams(location.search).get('api');
+  if (fromQuery) {
+    const safe = isAllowedApiOrigin(fromQuery);
+    if (safe) {
+      localStorage.setItem('shift_staff_api_base', safe);
+      return safe;
+    }
+  }
+  const cached = localStorage.getItem('shift_staff_api_base') || '';
+  if (cached) {
+    const safe = isAllowedApiOrigin(cached);
+    if (safe) return safe;
+  }
+  return '';
+}
+
+function resolveToken() {
+  const q = new URLSearchParams(location.search).get('t');
+  if (q) return q;
+  const parts = location.pathname.split('/').filter(Boolean);
+  if (parts[0] === 's' && parts[1]) return parts[1];
+  return '';
+}
+
+const apiBase = resolveApiBase();
+const token = resolveToken();
+let months = [];
+let currentMonth = null;
+
+async function api(method, path, body) {
+  const res = await fetch(`${apiBase}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((json && json.error) || String(res.status));
+  return json;
+}
+
+function daysOf(month) {
+  const [y, m] = month.split('-').map(Number);
+  const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
+}
+
+async function init() {
+  if (!token) {
+    $('err').textContent = '専用リンクのトークンが見つかりません。施設の担当者にお問い合わせください。';
+    $('monthPick').style.display = 'none';
+    $('leaveSection').style.display = 'none';
+    return;
+  }
+  try {
+    const me = await api('GET', `/api/link/${encodeURIComponent(token)}`);
+    $('title').textContent = `${me.staff.name}さんのページ`;
+    months = me.months;
+    $('monthSelect').innerHTML = months.map((m) => `<option value="${escHtml(m.month)}">${escHtml(m.month)}（${escHtml(STATUS_JA[m.status] || m.status)}）</option>`).join('');
+    if (months.length) {
+      currentMonth = months[months.length - 1].month;
+      $('monthSelect').value = currentMonth;
+      loadMonth();
+    }
+    loadLeave();
+  } catch (e) {
+    $('err').textContent = 'このリンクは無効です。施設の担当者にご連絡ください。';
+    $('monthPick').style.display = 'none';
+    $('leaveSection').style.display = 'none';
+  }
+}
+$('monthSelect').addEventListener('change', () => { currentMonth = $('monthSelect').value; loadMonth(); });
+
+function renderReadonlyRequest(req, dates) {
+  if (!req) return '<p class="muted">提出した希望はありません</p>';
+  const days = req.days || {};
+  const rows = dates.map((date) => {
+    const day = Number(date.slice(8));
+    const wd = WD[new Date(date + 'T00:00:00Z').getUTCDay()];
+    const cur = days[day];
+    if (!cur) return '';
+    const badge = cur.kind === 'off'
+      ? '<span class="badge badge-off">休み希望</span>'
+      : cur.kind === 'leave'
+        ? '<span class="badge badge-leave">有給希望</span>'
+        : `<span class="badge badge-available">出勤可 ${escHtml(cur.start || '')}〜${escHtml(cur.end || '')}</span>`;
+    return `<div class="shift"><span>${day}日（${wd}）</span><span>${badge}</span></div>`;
+  }).filter(Boolean).join('');
+  return (rows || '<p class="muted">指定なし（施設の基準どおりで可）</p>') +
+    (req.submittedAt ? `<p class="muted">最終提出日時: ${escHtml(req.submittedAt.slice(0, 16).replace('T', ' '))}</p>` : '');
+}
+
+async function loadMonth() {
+  const data = await api('GET', `/api/link/${encodeURIComponent(token)}/months/${encodeURIComponent(currentMonth)}`);
+  const req = data.request;
+  const dates = daysOf(currentMonth);
+
+  if (data.status === 'collecting' && !data.isClosed) {
+    $('requestSection').style.display = '';
+    $('readonlyRequestSection').style.display = 'none';
+    $('scheduleSection').style.display = 'none';
+    $('deadlineInfo').textContent = `募集期間: ${data.requestStartDate || '未設定'} 〜 締切: ${data.deadline || '未設定'}。締切まで何度でも直せます。指定のない日は「施設の基準どおりで可」として扱われます。`;
+    $('days').innerHTML = dates.map((date) => {
+      const day = Number(date.slice(8));
+      const wd = WD[new Date(date + 'T00:00:00Z').getUTCDay()];
+      const cur = req && req.days ? req.days[day] : null;
+      return `<div class="day"><span class="d">${day}日（${wd}）</span>
+        <select data-day="${day}">
+          <option value="">指定なし</option>
+          <option value="off" ${cur && cur.kind === 'off' ? 'selected' : ''}>休み希望</option>
+          <option value="leave" ${cur && cur.kind === 'leave' ? 'selected' : ''}>有給希望</option>
+          <option value="available" ${cur && cur.kind === 'available' ? 'selected' : ''}>出勤できる時間帯を指定</option>
+        </select>
+        <span class="times" data-times="${day}" style="display:${cur && cur.kind === 'available' ? '' : 'none'}">
+          <input type="time" data-start="${day}" value="${escHtml(cur && cur.start ? cur.start : '09:00')}">〜<input type="time" data-end="${day}" value="${escHtml(cur && cur.end ? cur.end : '18:00')}">
+        </span></div>`;
+    }).join('');
+    $('days').querySelectorAll('select[data-day]').forEach((sel) => sel.addEventListener('change', () => {
+      const span = $('days').querySelector(`[data-times="${sel.dataset.day}"]`);
+      span.style.display = sel.value === 'available' ? '' : 'none';
+    }));
+    $('note').value = req ? req.note || '' : '';
+    $('submitMsg').textContent = req && req.submittedAt ? `提出済み（${req.submittedAt.slice(0, 16).replace('T', ' ')}）。直して再提出もできます。` : '';
+  } else if (data.status === 'confirmed' || data.status === 'aggregated') {
+    $('requestSection').style.display = 'none';
+    $('readonlyRequestSection').style.display = 'none';
+    $('scheduleSection').style.display = '';
+    const shiftTypes = data.shiftTypes || [];
+    const label = {
+      work: (c) => {
+        const st = c.shiftTypeId ? shiftTypes.find((t) => t.id === c.shiftTypeId) : null;
+        return `${st ? st.name + ' ' : '勤務 '}${c.start || ''}〜${c.end || ''}`;
+      },
+      publicHoliday: () => '公休',
+      leave: (c) => c.leaveUnit === 'half' ? '有給（半日）' : c.leaveUnit === 'hours' ? `有給（${c.leaveHours ?? 0}時間）` : '有給（1日）',
+      off: () => '休み',
+    };
+    $('mySchedule').innerHTML = data.mySchedule.map((c) => {
+      const wd = WD[new Date(c.date + 'T00:00:00Z').getUTCDay()];
+      const txt = label[c.kind] ? label[c.kind](c) : c.kind;
+      return `<div class="shift"><span>${escHtml(c.date.slice(5).replace('-', '/'))}（${wd}）</span><span>${escHtml(txt)}</span></div>`;
+    }).join('') || '<p class="muted">表示できるシフトがありません</p>';
+  } else {
+    $('requestSection').style.display = 'none';
+    $('readonlyRequestSection').style.display = '';
+    $('scheduleSection').style.display = '';
+    if (data.status === 'collecting' && data.isClosed) {
+      $('readonlyReqNotice').textContent = `希望の受付は締め切りました（締切: ${data.deadline || ''}）。自分の提出内容の確認のみできます。`;
+    } else {
+      $('readonlyReqNotice').textContent = '現在、施設側で体制表を調整中です。自分の提出内容のみ確認できます。';
+    }
+    $('readonlyReqList').innerHTML = renderReadonlyRequest(req, dates);
+    $('readonlyReqNote').textContent = req && req.note ? `備考: ${req.note}` : '';
+    $('mySchedule').innerHTML = '<p class="muted">まだ確定していません</p>';
+  }
+}
+
+$('submitBtn').addEventListener('click', async () => {
+  const days = {};
+  $('days').querySelectorAll('select[data-day]').forEach((sel) => {
+    if (!sel.value) return;
+    const day = sel.dataset.day;
+    if (sel.value === 'available') {
+      days[day] = { kind: 'available', start: document.querySelector(`[data-start="${day}"]`).value, end: document.querySelector(`[data-end="${day}"]`).value };
+    } else {
+      days[day] = { kind: sel.value };
+    }
+  });
+  try {
+    await api('POST', `/api/link/${encodeURIComponent(token)}/months/${encodeURIComponent(currentMonth)}`, { days, note: $('note').value });
+    $('submitMsg').textContent = '提出しました。ありがとうございます。';
+  } catch (e) {
+    $('submitMsg').textContent = '提出できませんでした: ' + e.message;
+  }
+});
+
+function fmtUsageDate(isoDate) {
+  const parts = String(isoDate || '').split('-');
+  if (parts.length === 3) return `${parts[0]}年${Number(parts[1])}月${Number(parts[2])}日`;
+  return isoDate;
+}
+
+async function loadLeave() {
+  const r = await api('GET', `/api/link/${encodeURIComponent(token)}/leave`);
+  $('leaveInfo').innerHTML = `<p>残日数: <strong>${escHtml(r.remainingText || (r.remainingDays + '日'))}</strong></p>` +
+    (r.usages.filter((u) => !u.cancelled).map((u) => `<div class="shift"><span>${escHtml(fmtUsageDate(u.date))}</span><span>${u.unit === 'full' ? '1日' : u.unit === 'half' ? '半日' : escHtml(String(u.hours ?? '')) + '時間'}</span></div>`).join('') || '<p class="muted">取得履歴はまだありません</p>');
+}
+
+init();
+</script>
+</body>
+</html>

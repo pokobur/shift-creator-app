@@ -1,0 +1,1267 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>シフトクリエイター 管理画面</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; margin: 0; background: #f7f7f5; color: #222; font-size: 14px; }
+  header { background: #5f9e6e; color: #fff; padding: 10px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; }
+  nav button { margin-right: 6px; }
+  main { padding: 16px; max-width: 1240px; margin: 0 auto; }
+  section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  h3 { font-size: 15px; margin: 14px 0 8px; }
+  h4 { font-size: 14px; margin: 14px 0 6px; border-left: 4px solid #5f9e6e; padding-left: 8px; }
+  table { border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid #ddd; padding: 4px 6px; text-align: center; white-space: nowrap; }
+  th { background: #eef4ee; }
+  td.name, th.name { text-align: left; position: sticky; left: 0; background: #fff; z-index: 1; }
+  th.name { background: #eef4ee; z-index: 2; }
+  td.left { text-align: left; white-space: normal; }
+  .scroll { overflow-x: auto; max-width: 100%; }
+  .kind-work { background: #fff; }
+  .kind-publicHoliday { background: #e8f0e8; }
+  .kind-leave { background: #fdeeda; }
+  .kind-off { background: #eee; }
+  .kind-absent { background: #f9dede; }
+  .diff { outline: 2px solid #d66; outline-offset: -2px; }
+  button { cursor: pointer; padding: 5px 10px; border: 1px solid #bbb; border-radius: 6px; background: #fff; font-size: 13px; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: #5f9e6e; color: #fff; border-color: #5f9e6e; }
+  button.danger { background: #fff5f5; color: #a33; border-color: #d99; }
+  input, select, textarea { padding: 5px 7px; border: 1px solid #bbb; border-radius: 6px; font-size: 13px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  .box { background: #fafafa; border: 1px solid #e3e3e3; border-radius: 6px; padding: 10px; margin-bottom: 10px; }
+  .notice { background: #fff9e6; border: 1px solid #e6d39a; border-radius: 6px; padding: 8px 10px; margin: 8px 0; font-size: 13px; }
+  .unmet { color: #a33; font-size: 12px; }
+  .unmet-cat { margin-bottom: 6px; }
+  .muted { color: #666; font-size: 12px; }
+  .err { color: #a33; font-size: 13px; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; margin: 1px 2px; border: 1px solid #ccc; }
+  .badge-off { background: #eef2ee; border-color: #b7cbb7; }
+  .badge-leave { background: #fdeeda; border-color: #e4ba86; }
+  .badge-available { background: #e8f2fc; border-color: #a9c7ea; }
+  .legend-box { display: inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border: 1px solid #ccc; }
+  dialog { border: 1px solid #bbb; border-radius: 8px; padding: 16px; max-width: 680px; width: 92vw; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+</style>
+</head>
+<body>
+<header>
+  <h1>シフトクリエイター 管理画面</h1>
+  <nav id="nav" style="display:none">
+    <button data-view="months">月一覧</button>
+    <button data-view="staff">職員名簿</button>
+    <button data-view="settings">施設設定</button>
+    <button data-view="leave">有給管理</button>
+    <button id="openConnBtn">接続設定</button>
+    <button id="logout">ログアウト</button>
+  </nav>
+</header>
+<main>
+  <section id="connView" style="display:none">
+    <h2>Firebase・API接続設定</h2>
+    <p class="muted">APIキー類はソースコードに含めず、このブラウザ内にのみ保存します。Firebaseコンソールの「firebaseConfig」を貼り付けるか、各項目を入力してください。</p>
+    <div class="box">
+      <label>firebaseConfig JSON貼り付け（任意：入力して「反映」を押すと下の欄に自動入力されます）<br>
+        <textarea id="cfgJsonPaste" rows="4" style="width:100%" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","appId":"..."}'></textarea>
+      </label>
+      <div class="row" style="margin-top:6px"><button id="cfgParseBtn">JSONを反映</button></div>
+    </div>
+    <div class="box">
+      <div class="row"><label>apiKey <input id="cfgApiKey" style="width:320px"></label></div>
+      <div class="row"><label>projectId <input id="cfgProjectId" style="width:240px"></label></div>
+      <div class="row"><label>authDomain <input id="cfgAuthDomain" style="width:320px"></label></div>
+      <div class="row"><label>storageBucket <input id="cfgStorageBucket" style="width:320px"></label></div>
+      <div class="row"><label>appId <input id="cfgAppId" style="width:320px"></label></div>
+      <div class="row"><label>Cloud Functions API URL <input id="cfgApiBaseUrl" style="width:420px" placeholder="https://asia-northeast1-<project-id>.cloudfunctions.net/api"></label></div>
+    </div>
+    <div class="row">
+      <button class="primary" id="saveConnBtn">接続設定を保存して接続</button>
+      <button id="cancelConnBtn" style="display:none">戻る</button>
+      <span class="err" id="connErr"></span>
+    </div>
+  </section>
+
+  <section id="loginView" style="display:none">
+    <h2>施設ログイン（メール＋パスワード）</h2>
+    <div class="row">
+      <label>メールアドレス <input type="email" id="loginEmail" style="width:260px" placeholder="admin@example.com"></label>
+      <label>パスワード <input type="password" id="loginPassword" style="width:200px"></label>
+    </div>
+    <div class="row">
+      <button class="primary" id="loginBtn">ログイン</button>
+      <button id="registerBtn">初回アカウントを作成</button>
+      <button id="editConnFromLoginBtn">接続設定を変更</button>
+      <span class="err" id="loginErr"></span>
+    </div>
+    <p class="muted" id="loginFacilityHint">1施設1アカウントでログインします。自施設のデータのみにアクセスできます。</p>
+  </section>
+
+  <section id="monthsView" style="display:none">
+    <h2>月一覧</h2>
+    <div class="row box">
+      <label>対象月 <input id="newMonth" type="month" placeholder="YYYY-MM"></label>
+      <label>募集開始日 <input id="newStartDate" type="date"></label>
+      <label>募集締切日 <input id="newDeadline" type="date"></label>
+      <button class="primary" id="createMonthBtn">月を作成</button>
+      <span class="err" id="monthCreateErr"></span>
+    </div>
+    <div id="monthList"></div>
+    <div id="monthDetail"></div>
+  </section>
+
+  <section id="staffView" style="display:none">
+    <h2>職員名簿</h2>
+    <div class="row">
+      <button class="primary" id="openNewStaffBtn">新規職員を登録</button>
+      <span class="muted">退職にした職員は翌月以降の募集・自動生成の対象から外れ、過去の確定月・集計・有給履歴は保持されます。</span>
+    </div>
+    <div class="scroll"><table id="staffTable"></table></div>
+  </section>
+
+  <section id="settingsView" style="display:none">
+    <h2>施設設定</h2>
+    <div class="box">
+      <div class="row"><label>施設名 <input id="setFacility" style="width:260px"></label></div>
+      <div class="row">
+        <label>勤務パターンの方式
+          <select id="setPattern">
+            <option value="weekdayHours">方式A：曜日別の基本時間</option>
+            <option value="shiftTypes">方式B：シフト種別割当</option>
+          </select>
+        </label>
+        <label>連勤上限（日） <input id="setConsec" type="number" min="1" style="width:70px"></label>
+      </div>
+    </div>
+
+    <div class="box">
+      <h3>休憩の自動控除ルール</h3>
+      <p class="muted">勤務時間が設定分数を「超えた」場合、該当する最大の休憩時間を控除します（段階は累積しません）。</p>
+      <table id="breakTiersTable"></table>
+      <div class="row" style="margin-top:6px"><button id="addBreakTierBtn">休憩ルールを追加</button></div>
+    </div>
+
+    <div class="box">
+      <h3>時間帯の定義</h3>
+      <p class="muted">必要人数を設定する時間帯の区切りです。</p>
+      <table id="timeSlotsTable"></table>
+      <div class="row" style="margin-top:6px"><button id="addTimeSlotBtn">時間帯を追加</button></div>
+    </div>
+
+    <div class="box" id="shiftTypesBox" style="display:none">
+      <h3>シフト種別（方式B用）</h3>
+      <table id="shiftTypesTable"></table>
+      <div class="row" style="margin-top:6px"><button id="addShiftTypeBtn">シフト種別を追加</button></div>
+    </div>
+
+    <div class="box">
+      <h3>必要人数（曜日 × 時間帯）</h3>
+      <div class="row">
+        <label><input type="checkbox" id="setUseGroups"> クラス・グループ別に必要人数を設定する</label>
+      </div>
+      <div id="normalRequiredWrap"></div>
+      <div id="groupRequiredWrap" style="display:none">
+        <div class="row">
+          <input id="newGroupName" placeholder="新しいクラス・グループ名">
+          <button id="addGroupBtn">グループを追加</button>
+        </div>
+        <div id="groupsList"></div>
+      </div>
+    </div>
+
+    <div class="row">
+      <button class="primary" id="saveSettingsBtn">施設設定を保存</button>
+      <span class="muted" id="settingsMsg"></span>
+    </div>
+
+    <div class="box" style="margin-top:16px">
+      <h3>メール送信設定（Resend）</h3>
+      <p class="muted">リンク配布・確定通知の実送信に使います。APIキーはサーバー側の非公開領域に保存され、画面やソースコードへ再表示されません。</p>
+      <div class="row"><span id="mailConfigStatus" class="muted"></span></div>
+      <div class="row"><label>Resend APIキー <input id="mailResendKey" type="password" style="width:300px" placeholder="変更する場合のみ入力（re_...）"></label></div>
+      <div class="row"><label>送信元メールアドレス（From） <input id="mailFromEmail" style="width:300px" placeholder="シフトクリエイター <noreply@example.com>"></label></div>
+      <div class="row"><label>職員ページの公開URL（ベース） <input id="mailPublicUrl" style="width:360px" placeholder="https://username.github.io/shift-creator-app"></label></div>
+      <div class="row">
+        <button class="primary" id="saveMailConfigBtn">メール設定を保存</button>
+        <span class="muted" id="mailConfigMsg"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="leaveView" style="display:none">
+    <h2>有給管理</h2>
+    <div class="row box">
+      <label>職員 <select id="leaveStaff"></select></label>
+      <label>基準日 <input id="leaveAsOf" type="date"></label>
+      <button id="leaveReload">表示を更新</button>
+    </div>
+    <div id="leaveInfo" class="box"></div>
+    <div class="row box">
+      <strong>付与の手入力：</strong>
+      <label>付与日 <input id="grantDate" type="date"></label>
+      <label>付与日数 <input id="grantDays" type="number" step="0.5" min="0.5" value="10" style="width:75px"></label>
+      <button class="primary" id="addGrantBtn">付与を登録</button>
+    </div>
+    <div class="row box">
+      <strong>取得の手入力（急な有給など）：</strong>
+      <label>取得日 <input id="useDate" type="date"></label>
+      <select id="useUnit"><option value="full">1日</option><option value="half">半日</option><option value="hours">時間単位</option></select>
+      <label id="useHoursWrap" style="display:none">時間数 <input id="useHours" type="number" step="0.5" min="0.5" style="width:70px"></label>
+      <button id="addUsageBtn">取得を追加</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="staffDialog">
+  <h3 id="staffDlgTitle">職員の登録</h3>
+  <div class="row"><label>氏名 <input id="dlgStName" style="width:200px"></label> <label>メールアドレス <input id="dlgStEmail" type="email" style="width:240px"></label></div>
+  <div class="row">
+    <label>公休目標日数（月あたり） <input id="dlgStTarget" type="number" min="0" value="8" style="width:70px"></label>
+    <label>1日の所定労働時間（時間） <input id="dlgStHours" type="number" min="1" step="0.5" value="8" style="width:70px"></label>
+  </div>
+  <div class="row" id="dlgStGroupWrap" style="display:none">
+    <label>所属グループ <select id="dlgStGroup"></select></label>
+  </div>
+  <div id="dlgStPatternWrap"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" id="staffDlgSave">保存</button>
+    <button id="staffDlgCancel">キャンセル</button>
+  </div>
+</dialog>
+
+<dialog id="deleteStaffDialog">
+  <h3>職員情報の削除</h3>
+  <div id="deleteStaffBody"></div>
+  <div class="row" style="margin-top:12px">
+    <button class="danger" id="deleteStaffConfirm">完全に削除する</button>
+    <button id="deleteStaffCancel">キャンセル</button>
+  </div>
+</dialog>
+
+<dialog id="cellDialog">
+  <h3 id="cellTitle"></h3>
+  <div class="row">
+    <label>区分
+      <select id="cellKind">
+        <option value="work">勤務</option>
+        <option value="publicHoliday">公休</option>
+        <option value="leave">有給</option>
+        <option value="off">休み（その他）</option>
+      </select>
+    </label>
+  </div>
+  <div id="cellWorkWrap" class="row">
+    <label id="cellShiftTypeWrap" style="display:none">シフト種別 <select id="cellShiftType"></select></label>
+    <label>開始 <input id="cellStart" type="time"></label>
+    <label>終了 <input id="cellEnd" type="time"></label>
+  </div>
+  <div id="cellLeaveWrap" class="row" style="display:none">
+    <label>有給の単位
+      <select id="cellLeaveUnit">
+        <option value="full">1日</option>
+        <option value="half">半日</option>
+        <option value="hours">時間単位</option>
+      </select>
+    </label>
+    <label id="cellLeaveHoursWrap" style="display:none">時間数 <input id="cellLeaveHours" type="number" step="0.5" min="0.5" style="width:70px"></label>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" id="cellSave">保存</button>
+    <button id="cellCancel">閉じる</button>
+  </div>
+</dialog>
+
+<dialog id="confirmDialog">
+  <h3>体制表の確定確認</h3>
+  <div id="confirmDialogBody"></div>
+  <div class="row" style="margin-top:12px">
+    <button class="primary" id="confirmDialogOk">この内容で確定し、全職員へ通知する</button>
+    <button id="confirmDialogCancel">戻って修正する</button>
+  </div>
+</dialog>
+
+<dialog id="actualDialog">
+  <h3 id="actualTitle"></h3>
+  <p class="muted" id="actualPlanInfo"></p>
+  <div class="row">
+    <label>実績区分
+      <select id="actualKind">
+        <option value="work">勤務</option>
+        <option value="publicHoliday">公休</option>
+        <option value="leave">有給</option>
+        <option value="absent">欠勤</option>
+        <option value="off">休み（その他）</option>
+      </select>
+    </label>
+    <input id="actualStart" type="time">
+    <input id="actualEnd" type="time">
+  </div>
+  <div class="row">
+    <label>休憩の上書き（分、空欄は自動控除） <input id="actualBreak" type="number" min="0" style="width:80px"></label>
+    <label>有給単位
+      <select id="actualLeaveUnit">
+        <option value="">なし</option>
+        <option value="full">1日</option>
+        <option value="half">半日</option>
+        <option value="hours">時間単位</option>
+      </select>
+    </label>
+    <label>時間数 <input id="actualLeaveHours" type="number" step="0.5" min="0.5" style="width:70px"></label>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" id="actualSave">保存</button>
+    <button id="actualCancel">閉じる</button>
+  </div>
+</dialog>
+
+<script type="module">
+import { initializeApp, getApps, deleteApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
+import {
+  getAuth,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+} from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
+
+const $ = (id) => document.getElementById(id);
+const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+const STATUS_JA = { collecting: '希望収集中', editing: '体制表編集中（下書き）', confirmed: '確定済み（運用中）', aggregated: '集計済み（締め）' };
+const UNIT_JA = { full: '1日', half: '半日', hours: '時間単位' };
+const SOURCE_JA = { schedule: '体制表確定', manual: '手入力', actual: '実績連動' };
+const KIND_JA = { work: '勤務', publicHoliday: '公休', leave: '有給', absent: '欠勤', off: '休み' };
+const CFG_KEY = 'shift_prod_config_v1';
+
+let connConfig = null;
+let fbAuth = null;
+let currentUser = null;
+let currentMonth = null;
+let currentData = null;
+let cachedSettingsRes = null;
+let cachedMailConfig = null;
+
+function defaultPublicBase() {
+  return location.origin + location.pathname.replace(/\/[^/]*$/, '');
+}
+
+function loadConnConfig() {
+  try {
+    const raw = localStorage.getItem(CFG_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+function fillConnForm(cfg) {
+  $('cfgApiKey').value = (cfg && cfg.apiKey) || '';
+  $('cfgProjectId').value = (cfg && cfg.projectId) || '';
+  $('cfgAuthDomain').value = (cfg && cfg.authDomain) || '';
+  $('cfgStorageBucket').value = (cfg && cfg.storageBucket) || '';
+  $('cfgAppId').value = (cfg && cfg.appId) || '';
+  $('cfgApiBaseUrl').value = (cfg && cfg.apiBaseUrl) || '';
+}
+
+function showConnScreen(canCancel) {
+  $('nav').style.display = 'none';
+  $('loginView').style.display = 'none';
+  for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
+  $('connView').style.display = '';
+  $('cancelConnBtn').style.display = canCancel ? '' : 'none';
+  fillConnForm(connConfig);
+}
+
+$('cfgProjectId').addEventListener('change', () => {
+  const pid = $('cfgProjectId').value.trim();
+  if (!pid) return;
+  if (!$('cfgAuthDomain').value) $('cfgAuthDomain').value = `${pid}.firebaseapp.com`;
+  if (!$('cfgStorageBucket').value) $('cfgStorageBucket').value = `${pid}.firebasestorage.app`;
+  if (!$('cfgApiBaseUrl').value) $('cfgApiBaseUrl').value = `https://asia-northeast1-${pid}.cloudfunctions.net/api`;
+});
+
+$('cfgParseBtn').addEventListener('click', () => {
+  $('connErr').textContent = '';
+  const txt = $('cfgJsonPaste').value.trim();
+  if (!txt) return;
+  try {
+    const extract = (key) => {
+      const m = txt.match(new RegExp(`["']?${key}["']?\\s*:\\s*["']([^"']+)["']`));
+      return m ? m[1] : '';
+    };
+    const pid = extract('projectId');
+    if (extract('apiKey')) $('cfgApiKey').value = extract('apiKey');
+    if (pid) $('cfgProjectId').value = pid;
+    if (extract('authDomain')) $('cfgAuthDomain').value = extract('authDomain');
+    if (extract('storageBucket')) $('cfgStorageBucket').value = extract('storageBucket');
+    if (extract('appId')) $('cfgAppId').value = extract('appId');
+    if (pid && !$('cfgApiBaseUrl').value) $('cfgApiBaseUrl').value = `https://asia-northeast1-${pid}.cloudfunctions.net/api`;
+  } catch (e) {
+    $('connErr').textContent = '解析に失敗しました。各項目を直接入力してください。';
+  }
+});
+
+$('saveConnBtn').addEventListener('click', async () => {
+  $('connErr').textContent = '';
+  const next = {
+    apiKey: $('cfgApiKey').value.trim(),
+    projectId: $('cfgProjectId').value.trim(),
+    authDomain: $('cfgAuthDomain').value.trim(),
+    storageBucket: $('cfgStorageBucket').value.trim(),
+    appId: $('cfgAppId').value.trim(),
+    apiBaseUrl: $('cfgApiBaseUrl').value.trim().replace(/\/$/, ''),
+  };
+  if (!next.apiKey || !next.projectId || !next.authDomain || !next.apiBaseUrl) {
+    $('connErr').textContent = 'apiKey・projectId・authDomain・Cloud Functions API URL は必須です。';
+    return;
+  }
+  localStorage.setItem(CFG_KEY, JSON.stringify(next));
+  connConfig = next;
+  await initFirebaseApp();
+});
+
+$('cancelConnBtn').addEventListener('click', () => {
+  $('connView').style.display = 'none';
+  if (currentUser) show('months');
+  else $('loginView').style.display = '';
+});
+
+$('openConnBtn').addEventListener('click', () => showConnScreen(true));
+$('editConnFromLoginBtn').addEventListener('click', () => showConnScreen(true));
+
+async function initFirebaseApp() {
+  if (!connConfig || !connConfig.apiKey || !connConfig.projectId) {
+    showConnScreen(false);
+    return;
+  }
+  for (const app of getApps()) await deleteApp(app);
+  const app = initializeApp({
+    apiKey: connConfig.apiKey,
+    authDomain: connConfig.authDomain,
+    projectId: connConfig.projectId,
+    storageBucket: connConfig.storageBucket,
+    appId: connConfig.appId,
+  });
+  fbAuth = getAuth(app);
+  $('connView').style.display = 'none';
+  onAuthStateChanged(fbAuth, (user) => {
+    currentUser = user;
+    if (user) {
+      $('loginErr').textContent = '';
+      show('months');
+    } else {
+      $('nav').style.display = 'none';
+      for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
+      $('loginView').style.display = '';
+    }
+  });
+}
+
+async function getIdToken() {
+  if (!currentUser) throw new Error('ログインが必要です');
+  return currentUser.getIdToken();
+}
+
+async function api(method, path, body) {
+  const idToken = await getIdToken();
+  const url = `${connConfig.apiBaseUrl}${path}`;
+  const res = await fetch(url, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer ' + idToken,
+      'x-api-base-url': connConfig.apiBaseUrl,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => null);
+  if (res.status === 401) {
+    if (fbAuth) await signOut(fbAuth);
+    $('loginErr').textContent = 'セッションが切れました。再度ログインしてください。';
+    throw new Error('セッションが切れました');
+  }
+  if (!res.ok) throw new Error((json && json.error) || String(res.status));
+  return json;
+}
+
+function show(view) {
+  $('connView').style.display = 'none';
+  $('loginView').style.display = 'none';
+  for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = v === view ? '' : 'none';
+  $('nav').style.display = '';
+  if (view === 'months') loadMonths();
+  if (view === 'staff') loadStaff();
+  if (view === 'settings') loadSettings();
+  if (view === 'leave') loadLeaveStaff();
+}
+document.querySelectorAll('#nav button[data-view]').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
+$('logout').addEventListener('click', async () => { if (fbAuth) await signOut(fbAuth); });
+
+$('loginBtn').addEventListener('click', async () => {
+  $('loginErr').textContent = '';
+  try {
+    await signInWithEmailAndPassword(fbAuth, $('loginEmail').value.trim(), $('loginPassword').value);
+  } catch (e) { $('loginErr').textContent = 'ログインできませんでした: ' + (e.message || e); }
+});
+$('registerBtn').addEventListener('click', async () => {
+  $('loginErr').textContent = '';
+  try {
+    await createUserWithEmailAndPassword(fbAuth, $('loginEmail').value.trim(), $('loginPassword').value);
+  } catch (e) { $('loginErr').textContent = '作成できませんでした: ' + (e.message || e); }
+});
+
+function daysOf(month) {
+  const [y, m] = month.split('-').map(Number);
+  const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
+}
+
+function cellDisplayLabel(c, shiftTypes) {
+  if (!c) return '';
+  if (c.kind === 'work') {
+    const st = c.shiftTypeId && shiftTypes ? shiftTypes.find((t) => t.id === c.shiftTypeId) : null;
+    const tm = `${c.start || ''}-${c.end || ''}`;
+    const leaveSuffix = c.leaveUnit === 'half' ? '+半休' : c.leaveUnit === 'hours' ? `+有給${c.leaveHours ?? 0}h` : '';
+    return (st ? `${st.name} ` : '') + tm + leaveSuffix;
+  }
+  if (c.kind === 'leave') {
+    if (c.leaveUnit === 'half') return '有給(半日)';
+    if (c.leaveUnit === 'hours') return `有給(${c.leaveHours ?? 0}h)`;
+    return '有給';
+  }
+  return KIND_JA[c.kind] || c.kind;
+}
+
+// ---- 月一覧・詳細 ----
+async function loadMonths() {
+  const months = await api('GET', '/api/months');
+  $('monthList').innerHTML = months.map((m) =>
+    `<div class="row"><button data-month="${escHtml(m.month)}">${escHtml(m.month)}</button><span>状態: ${escHtml(STATUS_JA[m.status] || m.status)}</span><span class="muted">募集期間: ${escHtml(m.requestStartDate || '未設定')} 〜 ${escHtml(m.requestDeadline || '未設定')}</span></div>`).join('') || '<p class="muted">まだ月がありません</p>';
+  $('monthList').querySelectorAll('button[data-month]').forEach((b) => b.addEventListener('click', () => loadMonthDetail(b.dataset.month)));
+  if (currentMonth) loadMonthDetail(currentMonth);
+}
+$('createMonthBtn').addEventListener('click', async () => {
+  $('monthCreateErr').textContent = '';
+  const month = $('newMonth').value.trim();
+  if (!month) { $('monthCreateErr').textContent = '対象月を選択してください'; return; }
+  try {
+    await api('POST', '/api/months', { month, startDate: $('newStartDate').value || null, deadline: $('newDeadline').value || null });
+    currentMonth = month;
+    loadMonths();
+  } catch (e) { $('monthCreateErr').textContent = e.message; }
+});
+
+function renderUnmetHtml(unmet) {
+  if (!unmet || !unmet.length) return '<span class="muted">未達はありません</span>';
+  const groups = [
+    { kind: 'staffing', title: '1. 必要人数の不足' },
+    { kind: 'publicHoliday', title: '2. 公休日数の未達' },
+    { kind: 'consecutive', title: '3. 連勤上限の超過' },
+  ];
+  return groups.map((g) => {
+    const items = unmet.filter((u) => u.kind === g.kind);
+    if (!items.length) return '';
+    return `<div class="unmet-cat"><strong>${escHtml(g.title)}（${items.length}件）</strong>` +
+      items.map((u) => `<div>・${escHtml(u.detail)}</div>`).join('') + '</div>';
+  }).join('');
+}
+
+function renderDraftSummaryHtml(staffList, draftSummary) {
+  if (!draftSummary || !draftSummary.length) return '<p class="muted">叩き台を生成すると集計プレビューが表示されます</p>';
+  const nameOf = (id) => (staffList.find((s) => s.id === id) || {}).name || id;
+  const fmt = (min) => `${Math.floor(min / 60)}時間${min % 60}分`;
+  return '<table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>勤務日数</th><th>公休</th><th>有給(全日)</th><th>有給(半日)</th><th>有給(時間)</th></tr>' +
+    draftSummary.map((s) => `<tr><td>${escHtml(nameOf(s.staffId))}</td><td>${fmt(s.totalActualMinutes)}</td><td>${s.attendanceDays}</td><td>${s.workDays}</td><td>${s.publicHolidays}</td><td>${s.leaveFullDays}</td><td>${s.leaveHalfDays}</td><td>${s.leaveHoursTotal}</td></tr>`).join('') + '</table>';
+}
+
+function renderRequestDaysHtml(req) {
+  if (!req || !req.days || !Object.keys(req.days).length) return '<span class="muted">指定なし（施設の基準どおりで可）</span>';
+  return Object.entries(req.days)
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([day, d]) => {
+      if (d.kind === 'off') return `<span class="badge badge-off">${escHtml(day)}日: 休み希望</span>`;
+      if (d.kind === 'leave') return `<span class="badge badge-leave">${escHtml(day)}日: 有給希望</span>`;
+      return `<span class="badge badge-available">${escHtml(day)}日: 出勤可(${escHtml(d.start || '')}〜${escHtml(d.end || '')})</span>`;
+    }).join('');
+}
+
+let onlyUnsubmitted = false;
+async function loadMonthDetail(month) {
+  currentMonth = month;
+  const [data, staff, statuses, actuals, summary] = await Promise.all([
+    api('GET', '/api/months/' + month),
+    api('GET', '/api/staff'),
+    api('GET', `/api/months/${month}/requests`),
+    api('GET', `/api/months/${month}/actuals`),
+    api('GET', `/api/months/${month}/summary`),
+  ]);
+  currentData = data;
+  const days = daysOf(month);
+  const targetStaff = data.staffList && data.staffList.length ? data.staffList : staff.filter((s) => s.active);
+  const cellMap = new Map(data.cells.map((c) => [c.staffId + '|' + c.date, c]));
+  const isLockedPlan = data.status === 'confirmed' || data.status === 'aggregated';
+  const isAggregated = data.status === 'aggregated';
+
+  let grid = '';
+  if (data.cells.length) {
+    grid = `<div class="scroll"><table><tr><th class="name">職員</th>${days.map((d) => `<th>${Number(d.slice(8))}（${WD[new Date(d + 'T00:00:00Z').getUTCDay()]}）</th>`).join('')}</tr>` +
+      targetStaff.map((s) => `<tr><td class="name">${escHtml(s.name)}</td>` + days.map((d) => {
+        const c = cellMap.get(s.id + '|' + d);
+        if (!c) return '<td></td>';
+        const txt = escHtml(cellDisplayLabel(c, data.shiftTypes));
+        if (isLockedPlan) return `<td class="kind-${escHtml(c.kind)}" title="確定済みのため編集できません">${txt}</td>`;
+        return `<td class="kind-${escHtml(c.kind)}" data-cell="${escHtml(s.id)}|${escHtml(d)}" style="cursor:pointer" title="クリックで編集">${txt}</td>`;
+      }).join('') + '</tr>').join('') + '</table></div>';
+  }
+
+  const lastBatch = data.mailResults && data.mailResults.length ? data.mailResults[data.mailResults.length - 1] : null;
+  let mailSummaryHtml = '';
+  if (lastBatch) {
+    const okCount = lastBatch.results.filter((r) => r.ok).length;
+    const fails = lastBatch.results.filter((r) => !r.ok);
+    mailSummaryHtml = `<div class="box"><strong>直近のメール送信結果（${lastBatch.kind === 'open' ? '募集開始' : '確定通知'} / ${escHtml(lastBatch.at.slice(0, 16).replace('T', ' '))}）：</strong>成功 ${okCount}件` +
+      (fails.length ? `<div class="err">送信失敗 ${fails.length}件：` + fails.map((f) => `${escHtml(f.name)}（${escHtml(f.email || 'メール未設定')}）: ${escHtml(f.error)}`).join(' / ') + '</div>' : '（全員送信成功）') +
+      '</div>';
+  }
+
+  const filteredStatuses = onlyUnsubmitted ? statuses.filter((s) => !s.submitted) : statuses;
+  const reqTableHtml = '<table><tr><th>氏名</th><th>状況</th><th>最終提出日時</th><th>希望内容（3種区分）</th><th>備考</th></tr>' +
+    (filteredStatuses.map((s) => `<tr><td>${escHtml(s.name)}</td><td>${s.submitted ? '提出済み' : '未提出'}</td><td>${s.submittedAt ? escHtml(s.submittedAt.slice(0, 16).replace('T', ' ')) : '-'}</td><td class="left">${renderRequestDaysHtml(s.request)}</td><td class="left">${s.request && s.request.note ? escHtml(s.request.note) : '<span class="muted">なし</span>'}</td></tr>`).join('') || '<tr><td colspan="5">該当する職員はいません</td></tr>') +
+    '</table>';
+
+  $('monthDetail').innerHTML = `
+    <h3>${escHtml(month)}（状態: ${escHtml(STATUS_JA[data.status] || data.status)}）</h3>
+    <div class="row box">
+      <label>募集開始日 <input id="openStartDate" type="date" value="${escHtml(data.requestStartDate || '')}"></label>
+      <label>募集締切日 <input id="openDeadline" type="date" value="${escHtml(data.requestDeadline || '')}"></label>
+      <button id="openBtn" ${isLockedPlan ? 'disabled' : ''}>募集開始（リンクを自動送信）</button>
+      <button class="primary" id="genBtn" ${isLockedPlan ? 'disabled' : ''}>叩き台を生成</button>
+      <button class="primary" id="confirmBtn" ${isAggregated ? 'disabled' : ''}>確定する</button>
+      <button id="unconfirmBtn" ${data.status !== 'confirmed' ? 'disabled' : ''}>確定を取り消す</button>
+      <button id="aggregateBtn" ${data.status !== 'confirmed' ? 'disabled' : ''}>集計済みにする（月締め）</button>
+      <button id="jumpLeaveBtn">有給管理を開く</button>
+    </div>
+    ${mailSummaryHtml}
+    ${data.status === 'editing' ? '<div class="notice">※自動生成された表は<strong>叩き台（下書き）</strong>です。未達一覧と希望・備考を確認し、手直ししてから「確定する」を押してください。</div>' : ''}
+    ${isLockedPlan ? '<p class="muted">※確定済み・集計済みの予定はロックされています（予定を差し替える場合は「確定を取り消す」を押してください）。</p>' : ''}
+
+    <h4>希望の提出状況・内容（S-05）</h4>
+    <div class="row"><label><input type="checkbox" id="filterUnsubmitted" ${onlyUnsubmitted ? 'checked' : ''}> 未提出の職員のみ表示</label></div>
+    <div class="scroll">${reqTableHtml}</div>
+
+    <h4>未達一覧（3種別）</h4>
+    <div id="unmetBox" class="unmet">${renderUnmetHtml(data.unmet)}</div>
+
+    <h4>体制表（${isLockedPlan ? '確定済み予定' : '叩き台・セルをクリックで編集'}）</h4>
+    ${grid || '<p class="muted">まだ生成されていません</p>'}
+
+    <h4>下書き集計プレビュー（確定前の目安）</h4>
+    <div id="draftSummaryBox" class="scroll">${renderDraftSummaryHtml(targetStaff, data.draftSummary)}</div>
+
+    <h4>実績（${isAggregated ? '集計済みのためロック中' : 'セルをクリックで編集'}）</h4>
+    <p class="muted">
+      <span class="legend-box" style="background:#fff"></span>予定どおり ／
+      <span class="legend-box" style="outline:2px solid #d66;outline-offset:-2px"></span>予定と差異あり（赤枠）
+    </p>
+    ${renderActualGrid(targetStaff, days, actuals, cellMap, isAggregated, data.shiftTypes)}
+
+    <h4>月次集計（実績ベース）</h4>
+    ${renderSummary(targetStaff, summary)}
+
+    <h4>出力（Excel / PDF）</h4>
+    <p class="muted">※出力後に実績を修正しても、すでに出力したファイルは変わりません。最新の集計が必要な場合は再度出力してください。</p>
+    <div class="row">
+      <button data-export="schedule.xlsx">体制表 Excel（予定）</button>
+      <button data-export="actuals.xlsx">実績 Excel</button>
+      <button data-export="summary.xlsx">集計 Excel</button>
+      <button data-export="schedule.pdf">体制表 PDF（予定）</button>
+      <button data-export="actuals.pdf">実績 PDF</button>
+      <button data-export="summary.pdf">集計 PDF</button>
+      <button data-export="print.html">印刷用HTML（予定）</button>
+      <button data-export="print.html?source=actuals">印刷用HTML（実績）</button>
+    </div>`;
+
+  $('filterUnsubmitted').addEventListener('change', (e) => {
+    onlyUnsubmitted = e.target.checked;
+    loadMonthDetail(month);
+  });
+  $('jumpLeaveBtn').addEventListener('click', () => show('leave'));
+  $('monthDetail').querySelectorAll('[data-export]').forEach((b) => b.addEventListener('click', () => downloadExport(b.dataset.export)));
+  if (!isAggregated) $('monthDetail').querySelectorAll('[data-actual]').forEach((td) => td.addEventListener('click', () => openActual(td.dataset.actual, actuals, cellMap)));
+  $('openBtn').addEventListener('click', async () => {
+    try {
+      const r = await api('POST', `/api/months/${month}/open`, {
+        startDate: $('openStartDate').value || null,
+        deadline: $('openDeadline').value || null,
+      });
+      const failMsg = r.failed && r.failed.length ? `\n送信失敗: ${r.failed.map((f) => `${f.name}(${f.error})`).join(', ')}` : '';
+      alert(`リンクを送信しました（成功 ${r.recipients.length}名）${failMsg}`);
+      loadMonthDetail(month);
+    } catch (e) { alert('エラー: ' + e.message); }
+  });
+  $('genBtn').addEventListener('click', async () => {
+    try { await api('POST', `/api/months/${month}/generate`); loadMonthDetail(month); }
+    catch (e) { alert('エラー: ' + e.message); }
+  });
+  $('confirmBtn').addEventListener('click', () => openConfirmDialog());
+  $('unconfirmBtn').addEventListener('click', async () => {
+    const edited = currentData.editedActuals || [];
+    const msg = edited.length
+      ? '以下の日はすでに実績が手修正されています。確定を取り消して再確定しても、これらの手修正済み実績は上書きされず保持されます。続けますか？\n' +
+        edited.map((e) => `・${e.date} ${e.staffName}`).join('\n')
+      : '確定を取り消して下書きに戻しますか？';
+    if (!confirm(msg)) return;
+    try { await api('POST', `/api/months/${month}/unconfirm`); loadMonthDetail(month); }
+    catch (e) { alert('エラー: ' + e.message); }
+  });
+  $('aggregateBtn').addEventListener('click', async () => {
+    if (!confirm('この月を「集計済み（締め）」にします。締め後は実績の編集ができなくなり、休憩ルール変更の影響も受けなくなります。よろしいですか？')) return;
+    try { await api('POST', `/api/months/${month}/aggregate`); loadMonthDetail(month); }
+    catch (e) { alert('エラー: ' + e.message); }
+  });
+  if (!isLockedPlan) $('monthDetail').querySelectorAll('[data-cell]').forEach((td) => td.addEventListener('click', () => openCell(td.dataset.cell)));
+}
+
+function openConfirmDialog() {
+  const unmet = currentData.unmet || [];
+  if (unmet.length) {
+    $('confirmDialogBody').innerHTML = `<div class="notice"><strong>未達が ${unmet.length} 件残っています。</strong>内容を確認のうえ、このまま確定するか「戻って修正する」を選んでください。</div><div class="unmet">${renderUnmetHtml(unmet)}</div>`;
+  } else {
+    $('confirmDialogBody').innerHTML = '<p>未達はありません。体制表を確定し、在職中（リンク有効）の全職員へ通知メールを送信します。</p>';
+  }
+  $('confirmDialog').showModal();
+}
+$('confirmDialogCancel').addEventListener('click', () => $('confirmDialog').close());
+$('confirmDialogOk').addEventListener('click', async () => {
+  try {
+    await api('POST', `/api/months/${currentMonth}/confirm`);
+    $('confirmDialog').close();
+    loadMonthDetail(currentMonth);
+  } catch (e) { alert('エラー: ' + e.message); }
+});
+
+function renderActualGrid(targetStaff, days, actuals, planMap, isAggregated, shiftTypes) {
+  if (!actuals.length) return '<p class="muted">確定すると実績が予定のコピーで作られます</p>';
+  const aMap = new Map(actuals.map((a) => [a.staffId + '|' + a.date, a]));
+  return `<div class="scroll"><table><tr><th class="name">職員</th>${days.map((d) => `<th>${Number(d.slice(8))}</th>`).join('')}</tr>` +
+    targetStaff.map((s) => `<tr><td class="name">${escHtml(s.name)}</td>` + days.map((d) => {
+      const a = aMap.get(s.id + '|' + d);
+      if (!a) return '<td></td>';
+      const p = planMap.get(s.id + '|' + d);
+      const diff = !p || p.kind !== a.kind || (p.start || '') !== (a.start || '') || (p.end || '') !== (a.end || '') || a.breakOverrideMinutes !== null || (p.leaveUnit || '') !== (a.leaveUnit || '') || (p.leaveHours ?? null) !== (a.leaveHours ?? null);
+      const txt = escHtml(cellDisplayLabel(a, shiftTypes));
+      if (isAggregated) return `<td class="kind-${escHtml(a.kind)}${diff ? ' diff' : ''}">${txt}</td>`;
+      return `<td class="kind-${escHtml(a.kind)}${diff ? ' diff' : ''}" data-actual="${escHtml(s.id)}|${escHtml(d)}" style="cursor:pointer" title="クリックで実績を編集">${txt}</td>`;
+    }).join('') + '</tr>').join('') + '</table></div>';
+}
+
+function renderSummary(staff, summary) {
+  const nameOf = (id) => (staff.find((s) => s.id === id) || {}).name || id;
+  const fmt = (min) => `${Math.floor(min / 60)}時間${min % 60}分`;
+  return '<div class="scroll"><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>勤務日数</th><th>公休</th><th>有給(全日)</th><th>有給(半日)</th><th>有給(時間)</th><th>欠勤</th></tr>' +
+    summary.staff.map((s) => `<tr><td>${escHtml(nameOf(s.staffId))}</td><td>${fmt(s.totalActualMinutes)}</td><td>${s.attendanceDays}</td><td>${s.workDays}</td><td>${s.publicHolidays}</td><td>${s.leaveFullDays}</td><td>${s.leaveHalfDays}</td><td>${s.leaveHoursTotal}</td><td>${s.absentDays}</td></tr>`).join('') + '</table></div>' +
+    '<p class="muted">日ごとの出勤人数: ' + Object.entries(summary.dailyHeadcount).map(([d, n]) => `${Number(d.slice(8))}日:${n}人`).join(' / ') + '</p>' +
+    '<details><summary>勤務日ごとの明細を表示</summary>' +
+    summary.staff.map((s) => `<h5>${escHtml(nameOf(s.staffId))}</h5><div class="scroll"><table><tr><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>` +
+      (s.details || []).map((d) => `<tr><td>${escHtml(d.date)}</td><td>${escHtml(KIND_JA[d.kind] || d.kind)}</td><td>${escHtml(d.start || '')}</td><td>${escHtml(d.end || '')}</td><td>${d.breakMinutes}分${d.breakOverridden ? '（上書き）' : ''}</td><td>${fmt(d.actualMinutes)}</td><td>${escHtml(d.leaveUnit === 'full' ? '全日' : d.leaveUnit === 'half' ? '半日' : d.leaveUnit === 'hours' ? `${d.leaveHours ?? 0}時間` : '')}</td></tr>`).join('') +
+      '</table></div>').join('') +
+    '</details>';
+}
+
+async function downloadExport(kind) {
+  const idToken = await getIdToken();
+  const res = await fetch(`${connConfig.apiBaseUrl}/api/months/${currentMonth}/export/${kind}`, {
+    headers: { authorization: 'Bearer ' + idToken },
+  });
+  if (!res.ok) { alert('出力に失敗しました'); return; }
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const fileBase = kind.split('?')[0];
+  a.download = `${currentMonth}-${fileBase}`;
+  if (fileBase === 'print.html') { a.target = '_blank'; a.download = ''; }
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---- 実績編集 ----
+let editingActual = null;
+function openActual(key, actuals, planMap) {
+  const [staffId, date] = key.split('|');
+  const a = actuals.find((x) => x.staffId === staffId && x.date === date);
+  if (!a) return;
+  editingActual = { staffId, date };
+  const p = planMap.get(key);
+  $('actualTitle').textContent = `${date} の実績`;
+  $('actualPlanInfo').textContent = p
+    ? `この日の予定：${cellDisplayLabel(p, currentData.shiftTypes)}${a.manuallyEdited ? '（実績は手修正済み）' : '（未修正＝予定どおり）'}`
+    : 'この日の予定：なし';
+  $('actualKind').value = a.kind;
+  $('actualStart').value = a.start || '';
+  $('actualEnd').value = a.end || '';
+  $('actualBreak').value = a.breakOverrideMinutes ?? '';
+  $('actualLeaveUnit').value = a.leaveUnit || '';
+  $('actualLeaveHours').value = a.leaveHours ?? '';
+  $('actualDialog').showModal();
+}
+$('actualCancel').addEventListener('click', () => $('actualDialog').close());
+$('actualSave').addEventListener('click', async () => {
+  const kind = $('actualKind').value;
+  const unit = $('actualLeaveUnit').value;
+  const body = {
+    kind,
+    start: kind === 'work' ? ($('actualStart').value || null) : null,
+    end: kind === 'work' ? ($('actualEnd').value || null) : null,
+    breakOverrideMinutes: $('actualBreak').value === '' ? null : Number($('actualBreak').value),
+    leaveUnit: unit === '' ? null : unit,
+    leaveHours: $('actualLeaveHours').value === '' ? null : Number($('actualLeaveHours').value),
+  };
+  if (kind === 'leave' && !unit) body.leaveUnit = 'full';
+  try {
+    await api('PUT', `/api/months/${currentMonth}/actuals/${editingActual.staffId}/${editingActual.date}`, body);
+    $('actualDialog').close();
+    loadMonthDetail(currentMonth);
+  } catch (e) { alert('エラー: ' + e.message); }
+});
+
+// ---- セル編集（即時更新対応） ----
+let editingCell = null;
+function syncCellDialogVisibility() {
+  const kind = $('cellKind').value;
+  $('cellWorkWrap').style.display = kind === 'work' ? '' : 'none';
+  $('cellLeaveWrap').style.display = kind === 'leave' ? '' : 'none';
+  $('cellLeaveHoursWrap').style.display = $('cellLeaveUnit').value === 'hours' ? '' : 'none';
+  $('cellShiftTypeWrap').style.display = (currentData && currentData.patternMode === 'shiftTypes') ? '' : 'none';
+}
+$('cellKind').addEventListener('change', syncCellDialogVisibility);
+$('cellLeaveUnit').addEventListener('change', syncCellDialogVisibility);
+$('cellShiftType').addEventListener('change', () => {
+  const sid = $('cellShiftType').value;
+  const st = (currentData.shiftTypes || []).find((t) => t.id === sid);
+  if (st) { $('cellStart').value = st.start; $('cellEnd').value = st.end; }
+});
+
+function openCell(key) {
+  const [staffId, date] = key.split('|');
+  const c = currentData.cells.find((x) => x.staffId === staffId && x.date === date);
+  if (!c) return;
+  editingCell = { staffId, date };
+  $('cellTitle').textContent = `${date} の編集`;
+  $('cellKind').value = c.kind;
+  $('cellStart').value = c.start || '';
+  $('cellEnd').value = c.end || '';
+  $('cellLeaveUnit').value = c.leaveUnit || 'full';
+  $('cellLeaveHours').value = c.leaveHours ?? '';
+  $('cellShiftType').innerHTML = '<option value="">（時刻を直接指定）</option>' +
+    (currentData.shiftTypes || []).map((t) => `<option value="${escHtml(t.id)}">${escHtml(t.name)}（${escHtml(t.start)}-${escHtml(t.end)}）</option>`).join('');
+  $('cellShiftType').value = c.shiftTypeId || '';
+  syncCellDialogVisibility();
+  $('cellDialog').showModal();
+}
+$('cellCancel').addEventListener('click', () => $('cellDialog').close());
+$('cellSave').addEventListener('click', async () => {
+  const kind = $('cellKind').value;
+  const shiftTypeId = kind === 'work' ? ($('cellShiftType').value || null) : null;
+  const leaveUnit = kind === 'leave' ? $('cellLeaveUnit').value : null;
+  const leaveHours = kind === 'leave' && leaveUnit === 'hours' && $('cellLeaveHours').value ? Number($('cellLeaveHours').value) : null;
+  const body = kind === 'work'
+    ? { kind, start: $('cellStart').value || null, end: $('cellEnd').value || null, shiftTypeId, leaveUnit: null, leaveHours: null }
+    : { kind, start: null, end: null, shiftTypeId: null, leaveUnit, leaveHours };
+  try {
+    const r = await api('PUT', `/api/months/${currentMonth}/cells/${editingCell.staffId}/${editingCell.date}`, body);
+    const idx = currentData.cells.findIndex((x) => x.staffId === editingCell.staffId && x.date === editingCell.date);
+    if (idx >= 0) currentData.cells[idx] = r.cell;
+    currentData.unmet = r.unmet;
+    currentData.draftSummary = r.draftSummary;
+    const td = $('monthDetail').querySelector(`[data-cell="${editingCell.staffId}|${editingCell.date}"]`);
+    if (td) {
+      td.className = `kind-${r.cell.kind}`;
+      td.textContent = cellDisplayLabel(r.cell, currentData.shiftTypes);
+    }
+    $('unmetBox').innerHTML = renderUnmetHtml(r.unmet);
+    $('draftSummaryBox').innerHTML = renderDraftSummaryHtml(currentData.staffList || [], r.draftSummary);
+    $('cellDialog').close();
+  } catch (e) { alert('エラー: ' + e.message); }
+});
+
+// ---- 職員名簿 ----
+let editingStaffId = null;
+let staffCache = [];
+
+async function ensureSettingsCache() {
+  if (!cachedSettingsRes) cachedSettingsRes = await api('GET', '/api/settings');
+  return cachedSettingsRes;
+}
+
+async function openStaffDialog(staffObj) {
+  const cfg = await ensureSettingsCache();
+  editingStaffId = staffObj ? staffObj.id : null;
+  $('staffDlgTitle').textContent = staffObj ? '職員の編集' : '新規職員の登録';
+  $('dlgStName').value = staffObj ? staffObj.name : '';
+  $('dlgStEmail').value = staffObj ? staffObj.email : '';
+  $('dlgStTarget').value = staffObj ? staffObj.publicHolidayTarget : 8;
+  $('dlgStHours').value = staffObj ? staffObj.prescribedHoursPerDay : 8;
+
+  const useGroups = Boolean(cfg.settings.useGroups && cfg.settings.groups && cfg.settings.groups.length);
+  $('dlgStGroupWrap').style.display = useGroups ? '' : 'none';
+  if (useGroups) {
+    $('dlgStGroup').innerHTML = '<option value="">（未所属）</option>' +
+      cfg.settings.groups.map((g) => `<option value="${escHtml(g.id)}">${escHtml(g.name)}</option>`).join('');
+    $('dlgStGroup').value = (staffObj && staffObj.groupId) || '';
+  }
+
+  if (cfg.settings.patternMode === 'shiftTypes') {
+    const opts = '<option value="">休み</option>' +
+      (cfg.shiftTypes || []).map((t) => `<option value="${escHtml(t.id)}">${escHtml(t.name)}（${escHtml(t.start)}-${escHtml(t.end)}）</option>`).join('');
+    const cur = (staffObj && staffObj.weekdayShiftTypeIds) || {};
+    $('dlgStPatternWrap').innerHTML = '<h4>曜日別シフト種別（方式B）</h4><table><tr><th>曜日</th><th>シフト種別</th></tr>' +
+      WD.map((w, wd) => `<tr><td>${w}</td><td><select data-st-wd="${wd}">${opts}</select></td></tr>`).join('') + '</table>';
+    WD.forEach((_, wd) => {
+      const val = cur[wd] !== undefined ? (cur[wd] || '') : (staffObj ? (staffObj.defaultShiftTypeId || '') : (wd >= 1 && wd <= 5 && cfg.shiftTypes[0] ? cfg.shiftTypes[0].id : ''));
+      $('dlgStPatternWrap').querySelector(`[data-st-wd="${wd}"]`).value = val;
+    });
+  } else {
+    const cur = (staffObj && staffObj.weekdayHours) || {
+      0: null,
+      1: { start: '09:00', end: '18:00' }, 2: { start: '09:00', end: '18:00' },
+      3: { start: '09:00', end: '18:00' }, 4: { start: '09:00', end: '18:00' },
+      5: { start: '09:00', end: '18:00' }, 6: null,
+    };
+    $('dlgStPatternWrap').innerHTML = '<h4>曜日別の基本勤務時間（方式A）</h4><table><tr><th>曜日</th><th>勤務</th><th>開始</th><th>終了</th></tr>' +
+      WD.map((w, wd) => {
+        const h = cur[wd];
+        return `<tr><td>${w}</td><td><input type="checkbox" data-wh-on="${wd}" ${h ? 'checked' : ''}></td><td><input type="time" data-wh-start="${wd}" value="${escHtml(h ? h.start : '09:00')}"></td><td><input type="time" data-wh-end="${wd}" value="${escHtml(h ? h.end : '18:00')}"></td></tr>`;
+      }).join('') + '</table>';
+  }
+  $('staffDialog').showModal();
+}
+
+$('openNewStaffBtn').addEventListener('click', () => openStaffDialog(null));
+$('staffDlgCancel').addEventListener('click', () => $('staffDialog').close());
+$('staffDlgSave').addEventListener('click', async () => {
+  const cfg = await ensureSettingsCache();
+  const payload = {
+    name: $('dlgStName').value.trim(),
+    email: $('dlgStEmail').value.trim(),
+    publicHolidayTarget: Number($('dlgStTarget').value),
+    prescribedHoursPerDay: Number($('dlgStHours').value),
+  };
+  if (cfg.settings.useGroups) payload.groupId = $('dlgStGroup').value || null;
+  if (cfg.settings.patternMode === 'shiftTypes') {
+    const weekdayShiftTypeIds = {};
+    for (let wd = 0; wd < 7; wd++) {
+      const v = $('dlgStPatternWrap').querySelector(`[data-st-wd="${wd}"]`).value;
+      weekdayShiftTypeIds[wd] = v || null;
+    }
+    payload.weekdayShiftTypeIds = weekdayShiftTypeIds;
+  } else {
+    const weekdayHours = {};
+    for (let wd = 0; wd < 7; wd++) {
+      const on = $('dlgStPatternWrap').querySelector(`[data-wh-on="${wd}"]`).checked;
+      weekdayHours[wd] = on
+        ? {
+            start: $('dlgStPatternWrap').querySelector(`[data-wh-start="${wd}"]`).value || '09:00',
+            end: $('dlgStPatternWrap').querySelector(`[data-wh-end="${wd}"]`).value || '18:00',
+          }
+        : null;
+    }
+    payload.weekdayHours = weekdayHours;
+  }
+  try {
+    if (editingStaffId) await api('PUT', `/api/staff/${editingStaffId}`, payload);
+    else await api('POST', '/api/staff', payload);
+    $('staffDialog').close();
+    loadStaff();
+  } catch (e) { alert('エラー: ' + e.message); }
+});
+
+let deletingStaffId = null;
+async function openDeleteStaffDialog(s) {
+  deletingStaffId = s.id;
+  const preview = await api('GET', `/api/staff/${s.id}/delete-preview`);
+  const monthsNote = preview.confirmedMonths.length
+    ? `<p>確定済み・集計済みの過去月（${preview.confirmedMonths.map(escHtml).join(', ')}）にこの職員の記録があります。過去月の名前の扱いを選んでください：</p>
+       <label style="display:block;margin:4px 0"><input type="radio" name="pastNamesOpt" value="keep"> 過去月の名前は残す（メール・専用リンク・有給履歴・未確定データは削除）</label>
+       <label style="display:block;margin:4px 0"><input type="radio" name="pastNamesOpt" value="anonymize" checked> 過去月も「削除済み職員」に匿名化する</label>`
+    : '<p>この職員の希望・未確定シフト・有給履歴・専用リンクを削除します。</p>';
+  $('deleteStaffBody').innerHTML = `<p><strong>${escHtml(s.name)}</strong> さんの情報を削除します。</p>${monthsNote}`;
+  $('deleteStaffDialog').showModal();
+}
+$('deleteStaffCancel').addEventListener('click', () => $('deleteStaffDialog').close());
+$('deleteStaffConfirm').addEventListener('click', async () => {
+  const checked = $('deleteStaffBody').querySelector('input[name="pastNamesOpt"]:checked');
+  const pastNames = checked ? checked.value : 'anonymize';
+  await api('DELETE', `/api/staff/${deletingStaffId}?pastNames=${pastNames}`, { pastNames });
+  $('deleteStaffDialog').close();
+  loadStaff();
+});
+
+async function loadStaff() {
+  const [cfg, staff, mailCfg] = await Promise.all([
+    ensureSettingsCache(),
+    api('GET', '/api/staff'),
+    cachedMailConfig ? Promise.resolve(cachedMailConfig) : api('GET', '/api/mail-config').catch(() => null),
+  ]);
+  if (mailCfg) cachedMailConfig = mailCfg;
+  staffCache = staff;
+  const pubBase = ((mailCfg && mailCfg.appPublicUrl) || defaultPublicBase()).replace(/\/$/, '');
+  const apiQuery = connConfig && connConfig.apiBaseUrl ? `&api=${encodeURIComponent(connConfig.apiBaseUrl)}` : '';
+  const useGroups = Boolean(cfg.settings.useGroups && cfg.settings.groups && cfg.settings.groups.length);
+  const groupName = (gid) => ((cfg.settings.groups || []).find((g) => g.id === gid) || {}).name || '-';
+  const fmtDt = (iso) => (iso ? iso.slice(0, 16).replace('T', ' ') : '-');
+  $('staffTable').innerHTML = '<tr><th>氏名</th><th>メール</th>' + (useGroups ? '<th>グループ</th>' : '') + '<th>公休目標</th><th>所定/日</th><th>状態・リンク履歴</th><th>専用リンク</th><th>操作</th></tr>' +
+    staff.map((s) => {
+      const fullUrl = `${pubBase}/staff.html?t=${s.linkToken}${apiQuery}`;
+      return `<tr>
+        <td>${escHtml(s.name)}</td>
+        <td>${escHtml(s.email)}</td>
+        ${useGroups ? `<td>${escHtml(groupName(s.groupId))}</td>` : ''}
+        <td>${s.publicHolidayTarget}日</td>
+        <td>${s.prescribedHoursPerDay}h</td>
+        <td class="left">${s.active ? '在職' : '退職'} / リンク${s.linkEnabled ? '有効' : '無効'}<br><span class="muted">発行:${escHtml(fmtDt(s.linkIssuedAt))} 無効化:${escHtml(fmtDt(s.linkDisabledAt))}</span></td>
+        <td class="left"><button data-copy="${escHtml(fullUrl)}">リンクをコピー</button> <span class="muted">t=${escHtml(s.linkToken.slice(0, 8))}...</span></td>
+        <td class="left">
+          <button data-act="edit" data-id="${escHtml(s.id)}">編集</button>
+          <button data-act="leave" data-id="${escHtml(s.id)}">有給管理</button>
+          <button data-act="disable" data-id="${escHtml(s.id)}">リンク無効化</button>
+          <button data-act="reissue" data-id="${escHtml(s.id)}">再発行</button>
+          <button data-act="toggleActive" data-id="${escHtml(s.id)}">${s.active ? '退職にする' : '在職に戻す'}</button>
+          <button class="danger" data-act="delete" data-id="${escHtml(s.id)}">削除</button>
+        </td>
+      </tr>`;
+    }).join('');
+  $('staffTable').querySelectorAll('button[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'コピー済み'; setTimeout(() => { b.textContent = 'リンクをコピー'; }, 1500); }
+    catch { prompt('職員専用リンク:', b.dataset.copy); }
+  }));
+  $('staffTable').querySelectorAll('button[data-act]').forEach((b) => b.addEventListener('click', async () => {
+    const s = staffCache.find((x) => x.id === b.dataset.id);
+    if (!s) return;
+    if (b.dataset.act === 'edit') return openStaffDialog(s);
+    if (b.dataset.act === 'delete') return openDeleteStaffDialog(s);
+    if (b.dataset.act === 'leave') {
+      await show('leave');
+      $('leaveStaff').value = s.id;
+      return loadLeave();
+    }
+    if (b.dataset.act === 'toggleActive') await api('PUT', '/api/staff/' + s.id, { active: !s.active });
+    else await api('POST', `/api/staff/${s.id}/link/${b.dataset.act}`);
+    loadStaff();
+  }));
+}
+
+// ---- 施設設定 & Resend設定 ----
+let draftSettings = null;
+let draftShiftTypes = [];
+
+function renderBreakTiersTable() {
+  $('breakTiersTable').innerHTML = '<tr><th>この勤務分数（分）を超えたら</th><th>控除する休憩（分）</th><th>削除</th></tr>' +
+    (draftSettings.breakTiers || []).map((t, i) => `<tr>
+      <td><input type="number" min="0" data-bt-over="${i}" value="${t.overMinutes}" style="width:90px"> 分超</td>
+      <td><input type="number" min="0" data-bt-brk="${i}" value="${t.breakMinutes}" style="width:90px"> 分</td>
+      <td><button data-bt-del="${i}">削除</button></td>
+    </tr>`).join('');
+  $('breakTiersTable').querySelectorAll('[data-bt-over]').forEach((el) => el.addEventListener('input', () => { draftSettings.breakTiers[Number(el.dataset.btOver)].overMinutes = Number(el.value); }));
+  $('breakTiersTable').querySelectorAll('[data-bt-brk]').forEach((el) => el.addEventListener('input', () => { draftSettings.breakTiers[Number(el.dataset.btBrk)].breakMinutes = Number(el.value); }));
+  $('breakTiersTable').querySelectorAll('[data-bt-del]').forEach((el) => el.addEventListener('click', () => { draftSettings.breakTiers.splice(Number(el.dataset.btDel), 1); renderBreakTiersTable(); }));
+}
+$('addBreakTierBtn').addEventListener('click', () => {
+  draftSettings.breakTiers.push({ overMinutes: 360, breakMinutes: 45 });
+  renderBreakTiersTable();
+});
+
+function renderTimeSlotsTable() {
+  $('timeSlotsTable').innerHTML = '<tr><th>時間帯名</th><th>開始</th><th>終了</th><th>削除</th></tr>' +
+    (draftSettings.timeSlots || []).map((t, i) => `<tr>
+      <td><input data-ts-label="${i}" value="${escHtml(t.label)}" style="width:120px"></td>
+      <td><input type="time" data-ts-start="${i}" value="${escHtml(t.start)}"></td>
+      <td><input type="time" data-ts-end="${i}" value="${escHtml(t.end)}"></td>
+      <td><button data-ts-del="${i}">削除</button></td>
+    </tr>`).join('');
+  $('timeSlotsTable').querySelectorAll('[data-ts-label]').forEach((el) => el.addEventListener('change', () => {
+    draftSettings.timeSlots[Number(el.dataset.tsLabel)].label = el.value.trim();
+    renderRequiredMatrices();
+  }));
+  $('timeSlotsTable').querySelectorAll('[data-ts-start]').forEach((el) => el.addEventListener('input', () => { draftSettings.timeSlots[Number(el.dataset.tsStart)].start = el.value; }));
+  $('timeSlotsTable').querySelectorAll('[data-ts-end]').forEach((el) => el.addEventListener('input', () => { draftSettings.timeSlots[Number(el.dataset.tsEnd)].end = el.value; }));
+  $('timeSlotsTable').querySelectorAll('[data-ts-del]').forEach((el) => el.addEventListener('click', () => {
+    draftSettings.timeSlots.splice(Number(el.dataset.tsDel), 1);
+    renderTimeSlotsTable();
+    renderRequiredMatrices();
+  }));
+}
+$('addTimeSlotBtn').addEventListener('click', () => {
+  draftSettings.timeSlots.push({ label: '時間帯' + (draftSettings.timeSlots.length + 1), start: '09:00', end: '12:00' });
+  renderTimeSlotsTable();
+  renderRequiredMatrices();
+});
+
+function renderShiftTypesTable() {
+  $('shiftTypesBox').style.display = $('setPattern').value === 'shiftTypes' ? '' : 'none';
+  $('shiftTypesTable').innerHTML = '<tr><th>名称</th><th>開始</th><th>終了</th><th>削除</th></tr>' +
+    draftShiftTypes.map((t, i) => `<tr>
+      <td><input data-st-name="${i}" value="${escHtml(t.name)}" style="width:120px"></td>
+      <td><input type="time" data-st-start="${i}" value="${escHtml(t.start)}"></td>
+      <td><input type="time" data-st-end="${i}" value="${escHtml(t.end)}"></td>
+      <td><button data-st-del="${i}">削除</button></td>
+    </tr>`).join('');
+  $('shiftTypesTable').querySelectorAll('[data-st-name]').forEach((el) => el.addEventListener('input', () => { draftShiftTypes[Number(el.dataset.stName)].name = el.value; }));
+  $('shiftTypesTable').querySelectorAll('[data-st-start]').forEach((el) => el.addEventListener('input', () => { draftShiftTypes[Number(el.dataset.stStart)].start = el.value; }));
+  $('shiftTypesTable').querySelectorAll('[data-st-end]').forEach((el) => el.addEventListener('input', () => { draftShiftTypes[Number(el.dataset.stEnd)].end = el.value; }));
+  $('shiftTypesTable').querySelectorAll('[data-st-del]').forEach((el) => el.addEventListener('click', () => { draftShiftTypes.splice(Number(el.dataset.stDel), 1); renderShiftTypesTable(); }));
+}
+$('addShiftTypeBtn').addEventListener('click', () => {
+  draftShiftTypes.push({ id: 'st-' + Date.now(), name: '早番', start: '07:30', end: '16:30' });
+  renderShiftTypesTable();
+});
+$('setPattern').addEventListener('change', renderShiftTypesTable);
+
+function matrixHtml(matrixObj, keyPrefix) {
+  const slots = draftSettings.timeSlots || [];
+  if (!slots.length) return '<p class="muted">時間帯を1つ以上追加してください</p>';
+  return '<div class="scroll"><table><tr><th>曜日</th>' + slots.map((s) => `<th>${escHtml(s.label)}</th>`).join('') + '</tr>' +
+    WD.map((w, wd) => `<tr><td>${w}</td>` + slots.map((s) => {
+      const v = (matrixObj[wd] && matrixObj[wd][s.label]) ?? 0;
+      return `<td><input type="number" min="0" style="width:58px" data-req="${escHtml(keyPrefix)}|${wd}|${escHtml(s.label)}" value="${v}"></td>`;
+    }).join('') + '</tr>').join('') + '</table></div>';
+}
+
+function renderRequiredMatrices() {
+  const useGroups = $('setUseGroups').checked;
+  draftSettings.useGroups = useGroups;
+  $('normalRequiredWrap').style.display = useGroups ? 'none' : '';
+  $('groupRequiredWrap').style.display = useGroups ? '' : 'none';
+  if (!useGroups) {
+    $('normalRequiredWrap').innerHTML = matrixHtml(draftSettings.requiredStaffing || {}, 'normal');
+    $('normalRequiredWrap').querySelectorAll('[data-req]').forEach((el) => el.addEventListener('input', () => {
+      const [, wd, label] = el.dataset.req.split('|');
+      draftSettings.requiredStaffing[wd] = draftSettings.requiredStaffing[wd] || {};
+      draftSettings.requiredStaffing[wd][label] = Number(el.value || 0);
+    }));
+  } else {
+    const groups = draftSettings.groups || [];
+    draftSettings.groupRequiredStaffing = draftSettings.groupRequiredStaffing || {};
+    $('groupsList').innerHTML = groups.map((g, gi) => {
+      const mat = draftSettings.groupRequiredStaffing[g.id] || {};
+      return `<div class="box"><div class="row"><strong>${escHtml(g.name)}</strong><button data-grp-del="${gi}">このグループを削除</button></div>${matrixHtml(mat, g.id)}</div>`;
+    }).join('') || '<p class="muted">グループを追加してください</p>';
+    $('groupsList').querySelectorAll('[data-grp-del]').forEach((b) => b.addEventListener('click', () => {
+      const removed = draftSettings.groups.splice(Number(b.dataset.grpDel), 1)[0];
+      if (removed && draftSettings.groupRequiredStaffing) delete draftSettings.groupRequiredStaffing[removed.id];
+      renderRequiredMatrices();
+    }));
+    $('groupsList').querySelectorAll('[data-req]').forEach((el) => el.addEventListener('input', () => {
+      const [gid, wd, label] = el.dataset.req.split('|');
+      draftSettings.groupRequiredStaffing[gid] = draftSettings.groupRequiredStaffing[gid] || {};
+      draftSettings.groupRequiredStaffing[gid][wd] = draftSettings.groupRequiredStaffing[gid][wd] || {};
+      draftSettings.groupRequiredStaffing[gid][wd][label] = Number(el.value || 0);
+    }));
+  }
+}
+$('setUseGroups').addEventListener('change', renderRequiredMatrices);
+$('addGroupBtn').addEventListener('click', () => {
+  const name = $('newGroupName').value.trim();
+  if (!name) return;
+  draftSettings.groups = draftSettings.groups || [];
+  draftSettings.groups.push({ id: 'grp-' + Date.now(), name });
+  $('newGroupName').value = '';
+  renderRequiredMatrices();
+});
+
+async function loadSettings() {
+  const [r, mCfg] = await Promise.all([
+    api('GET', '/api/settings'),
+    api('GET', '/api/mail-config'),
+  ]);
+  cachedSettingsRes = r;
+  cachedMailConfig = mCfg;
+  draftSettings = structuredClone(r.settings);
+  draftSettings.groups = draftSettings.groups || [];
+  draftSettings.groupRequiredStaffing = draftSettings.groupRequiredStaffing || {};
+  draftShiftTypes = structuredClone(r.shiftTypes || []);
+  $('setFacility').value = r.facilityName || '';
+  $('setPattern').value = draftSettings.patternMode;
+  $('setConsec').value = draftSettings.maxConsecutiveWorkDays;
+  $('setUseGroups').checked = Boolean(draftSettings.useGroups);
+  renderBreakTiersTable();
+  renderTimeSlotsTable();
+  renderShiftTypesTable();
+  renderRequiredMatrices();
+
+  $('mailConfigStatus').textContent = mCfg.configured
+    ? `現在の状態：設定済み（APIキー末尾: ${mCfg.keyHint}）`
+    : '現在の状態：未設定（送信前にAPIキーと送信元アドレスを登録してください）';
+  $('mailResendKey').value = '';
+  $('mailFromEmail').value = mCfg.fromEmail || '';
+  $('mailPublicUrl').value = mCfg.appPublicUrl || defaultPublicBase();
+}
+
+$('saveSettingsBtn').addEventListener('click', async () => {
+  try {
+    draftSettings.patternMode = $('setPattern').value;
+    draftSettings.maxConsecutiveWorkDays = Number($('setConsec').value);
+    draftSettings.useGroups = $('setUseGroups').checked;
+    await api('PUT', '/api/settings', { facilityName: $('setFacility').value, settings: draftSettings, shiftTypes: draftShiftTypes });
+    cachedSettingsRes = null;
+    $('settingsMsg').textContent = '保存しました';
+  } catch (e) { $('settingsMsg').textContent = 'エラー: ' + e.message; }
+});
+
+$('saveMailConfigBtn').addEventListener('click', async () => {
+  try {
+    const r = await api('PUT', '/api/mail-config', {
+      resendApiKey: $('mailResendKey').value.trim(),
+      fromEmail: $('mailFromEmail').value.trim(),
+      appPublicUrl: $('mailPublicUrl').value.trim(),
+    });
+    cachedMailConfig = r;
+    $('mailResendKey').value = '';
+    $('mailConfigStatus').textContent = r.configured
+      ? `現在の状態：設定済み（APIキー末尾: ${r.keyHint}）`
+      : '現在の状態：未設定';
+    $('mailConfigMsg').textContent = 'メール設定を保存しました';
+  } catch (e) { $('mailConfigMsg').textContent = 'エラー: ' + e.message; }
+});
+
+// ---- 有給管理 ----
+$('useUnit').addEventListener('change', () => {
+  $('useHoursWrap').style.display = $('useUnit').value === 'hours' ? '' : 'none';
+});
+async function loadLeaveStaff() {
+  const staff = await api('GET', '/api/staff');
+  const prev = $('leaveStaff').value;
+  $('leaveStaff').innerHTML = staff.map((s) => `<option value="${escHtml(s.id)}">${escHtml(s.name)}${s.active ? '' : '（退職）'}</option>`).join('');
+  if (prev && staff.some((s) => s.id === prev)) $('leaveStaff').value = prev;
+  if (!$('leaveAsOf').value) $('leaveAsOf').value = new Date().toISOString().slice(0, 10);
+  loadLeave();
+}
+async function loadLeave() {
+  const id = $('leaveStaff').value;
+  if (!id) { $('leaveInfo').innerHTML = '<p class="muted">職員を登録してください</p>'; return; }
+  const r = await api('GET', `/api/staff/${id}/leave?asOf=${$('leaveAsOf').value}`);
+  $('leaveInfo').innerHTML = `<p>残日数: <strong>${escHtml(r.remainingText || (r.remainingDays + '日'))}</strong></p>` +
+    '<h4>付与ごとの状況</h4>' +
+    (r.balances.map((b) => `<div>付与 ${escHtml(b.grant.grantedOn)} / ${b.grant.days}日 / 期限 ${escHtml(b.grant.expiresOn)} / 使用 ${b.usedDays}日 / 残り ${b.remainingDays}日${b.expired ? '（期限切れ消滅）' : ''}</div>`).join('') || '<p class="muted">付与履歴はありません</p>') +
+    '<h4>取得履歴</h4>' +
+    (r.usages.map((u) => `<div>${escHtml(u.date)}: ${escHtml(UNIT_JA[u.unit] || u.unit)}${u.hours ? ' ' + u.hours + '時間' : ''}（由来: ${escHtml(SOURCE_JA[u.source] || u.source)}）${u.cancelled ? ' 【取り消し済み】' : ''}</div>`).join('') || '<p class="muted">取得履歴はありません</p>');
+}
+$('leaveReload').addEventListener('click', loadLeave);
+$('leaveStaff').addEventListener('change', loadLeave);
+$('addGrantBtn').addEventListener('click', async () => {
+  if (!$('grantDate').value) { alert('付与日を入力してください'); return; }
+  await api('POST', '/api/leave/grants', { staffId: $('leaveStaff').value, grantedOn: $('grantDate').value, days: Number($('grantDays').value) });
+  loadLeave();
+});
+$('addUsageBtn').addEventListener('click', async () => {
+  if (!$('useDate').value) { alert('取得日を入力してください'); return; }
+  await api('POST', '/api/leave/usages', { staffId: $('leaveStaff').value, date: $('useDate').value, unit: $('useUnit').value, hours: $('useUnit').value === 'hours' && $('useHours').value ? Number($('useHours').value) : null });
+  loadLeave();
+});
+
+connConfig = loadConnConfig();
+initFirebaseApp();
+</script>
+</body>
+</html>

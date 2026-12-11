@@ -1,0 +1,158 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model & Architecture
+    // ===============================================================
+    //
+    // Application: shift-app (Childcare Shift Scheduling App)
+    // Edition: Cloud Firestore Standard edition
+    // Auth Model:
+    //   - Firebase Auth (Email/Password)
+    //   - 1 facility = 1 account (request.auth.uid == facility uid)
+    //   - No multi-admin roles, no anonymous users, no cross-facility access
+    //   - All business mutations and token lookups execute via Cloud Functions
+    //     (Firebase Admin SDK), which bypass Security Rules. Client-side direct
+    //     writes are strictly denied across the entire database.
+    //
+    // Collection: /facilities/{uid}
+    // Document ID: Firebase Auth UID of the facility account
+    // Fields:
+    //   - facilityName: string
+    //   - settings: map (FacilitySettings)
+    //   - shiftTypes: list (ShiftType[])
+    //   - contractStatus: string / map
+    //   - updatedAt: timestamp / string
+    //
+    // Subcollection: /facilities/{uid}/staff/{staffId}
+    // Document ID: staffId (UUID)
+    // Fields: id, name, email, active, weekdayHours, defaultShiftTypeId,
+    //         weekdayShiftTypeIds, groupId, publicHolidayTarget,
+    //         prescribedHoursPerDay, linkToken, linkEnabled, linkIssuedAt,
+    //         linkDisabledAt
+    //
+    // Subcollection: /facilities/{uid}/months/{month}
+    // Document ID: month ('YYYY-MM')
+    // Fields: month, status, requestStartDate, requestDeadline, cells,
+    //         confirmedAt, aggregatedAt, settingsSnapshot, staffNameMap,
+    //         mailResults
+    //
+    // Subcollection: /facilities/{uid}/requests/{reqId}
+    // Document ID: reqId (e.g., '{month}_{staffId}')
+    // Fields: staffId, month, days, note, submittedAt
+    //
+    // Subcollection: /facilities/{uid}/actuals/{month}
+    // Document ID: month ('YYYY-MM')
+    // Fields: monthly actual work/leave records (ActualCell[])
+    //
+    // Subcollection: /facilities/{uid}/leaveGrants/{grantId}
+    // Document ID: grantId (UUID)
+    // Fields: id, staffId, grantedOn, days, expiresOn
+    //
+    // Subcollection: /facilities/{uid}/leaveUsages/{usageId}
+    // Document ID: usageId (UUID)
+    // Fields: id, staffId, date, unit, hours, source, cancelled
+    //
+    // Subcollection: /facilities/{uid}/exports/{exportId}
+    // Document ID: exportId
+    // Fields: export metadata / generated document references
+    //
+    // Subcollection: /facilities/{uid}/private/{docId}
+    // Document ID: docId (e.g., 'mailConfig')
+    // Fields: Resend API key & mailConfig (Admin SDK ONLY - never client accessible)
+    //
+    // Collection: /linkTokens/{tokenHash}
+    // Document ID: SHA-256 hash of staff private link token
+    // Fields: facility uid & staffId mapping (Admin SDK ONLY - never client accessible)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Verify user is authenticated with a non-anonymous Firebase Auth account.
+    function isAuthenticated() {
+      return request.auth != null &&
+        (!('firebase' in request.auth.token) ||
+         (request.auth.token.firebase is map &&
+          (!('sign_in_provider' in request.auth.token.firebase) ||
+           request.auth.token.firebase.sign_in_provider != 'anonymous')));
+    }
+
+    // Verify the authenticated user is the owner of the facility ({uid}).
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Facility root document: owner read-only; all mutations via Cloud Functions.
+    match /facilities/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+
+      // Staff master records (contains staff PII & link metadata)
+      match /staff/{staffId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Monthly shift schedules (collecting / editing / confirmed / aggregated)
+      match /months/{month} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Staff shift requests per month
+      match /requests/{reqId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Monthly actual attendance/shift records
+      match /actuals/{month} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Paid leave grant records
+      match /leaveGrants/{grantId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Paid leave usage records
+      match /leaveUsages/{usageId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Export job / output records
+      match /exports/{exportId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Sensitive facility configuration (Resend API key & mailConfig):
+      // Must NEVER be readable or writable from clients.
+      match /private/{docId} {
+        allow read, write: if false;
+      }
+    }
+
+    // Staff private link lookup index: Admin SDK only.
+    match /linkTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    // Default deny catch-all for any unmatched paths or nested subcollections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

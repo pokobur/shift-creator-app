@@ -1,0 +1,14 @@
+node_modules/
+functions/node_modules/
+functions/lib/
+functions/src/_shared/
+data.json
+.firebase/
+.firebaserc
+firebase-debug*.log
+.DS_Store
+*.local
+.env
+.env.*
+*.pem
+*service-account*.json
