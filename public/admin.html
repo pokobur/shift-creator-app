@@ -358,21 +358,88 @@ function cellDisplayLabel(c, shiftTypes) {
 }
 
 // ---- 月一覧・詳細 ----
-async function loadMonths() {
+function todayJstStr() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function addDaysStr(ymd, days) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function normalizeMonthInput(raw) {
+  const s = String(raw || '').trim().replace(/\//g, '-');
+  const m = s.match(/^(\d{4})-(\d{1,2})$/);
+  if (!m) return s;
+  return `${m[1]}-${String(Number(m[2])).padStart(2, '0')}`;
+}
+
+function readDateInput(el, label) {
+  if (el && el.validity && el.validity.badInput) {
+    throw new Error(`${label}が途中までしか入力されていません。年・月・日の3つすべてを入力するか、カレンダーから選択してください`);
+  }
+  const raw = (el && el.value ? el.value : '').trim();
+  if (!raw) return null;
+  const normalized = raw.replace(/\//g, '-');
+  const m = normalized.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!m) throw new Error(`${label}は YYYY-MM-DD 形式で入力してください`);
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) {
+    throw new Error(`${label}の日付が正しくありません`);
+  }
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+let monthFormDatesInitialized = false;
+
+async function renderMonthList() {
   const months = await api('GET', '/api/months');
   $('monthList').innerHTML = months.map((m) =>
     `<div class="row"><button data-month="${escHtml(m.month)}">${escHtml(m.month)}</button><span>状態: ${escHtml(STATUS_JA[m.status] || m.status)}</span><span class="muted">募集期間: ${escHtml(m.requestStartDate || '未設定')} 〜 ${escHtml(m.requestDeadline || '未設定')}</span></div>`).join('') || '<p class="muted">まだ月がありません</p>';
   $('monthList').querySelectorAll('button[data-month]').forEach((b) => b.addEventListener('click', () => loadMonthDetail(b.dataset.month)));
-  if (currentMonth) loadMonthDetail(currentMonth);
 }
+
+async function loadMonths() {
+  if (!monthFormDatesInitialized) {
+    const startEl = $('newStartDate');
+    const deadlineEl = $('newDeadline');
+    if (startEl && !startEl.value && !(startEl.validity && startEl.validity.badInput)) {
+      startEl.value = todayJstStr();
+    }
+    if (deadlineEl && !deadlineEl.value && !(deadlineEl.validity && deadlineEl.validity.badInput)) {
+      deadlineEl.value = addDaysStr((startEl && startEl.value) || todayJstStr(), 7);
+    }
+    monthFormDatesInitialized = true;
+  }
+  await renderMonthList();
+  if (currentMonth) await loadMonthDetail(currentMonth);
+}
+
+async function refreshMonthView(month) {
+  await Promise.all([renderMonthList(), loadMonthDetail(month)]);
+}
+
 $('createMonthBtn').addEventListener('click', async () => {
   $('monthCreateErr').textContent = '';
-  const month = $('newMonth').value.trim();
+  const month = normalizeMonthInput($('newMonth').value);
   if (!month) { $('monthCreateErr').textContent = '対象月を選択してください'; return; }
   try {
-    await api('POST', '/api/months', { month, startDate: $('newStartDate').value || null, deadline: $('newDeadline').value || null });
+    const startDate = readDateInput($('newStartDate'), '募集開始日');
+    const deadline = readDateInput($('newDeadline'), '募集締切日');
+    if (startDate && deadline && startDate > deadline) {
+      $('monthCreateErr').textContent = '募集締切日は募集開始日以降の日付を指定してください';
+      return;
+    }
+    await api('POST', '/api/months', { month, startDate, deadline });
     currentMonth = month;
-    loadMonths();
+    await loadMonths();
   } catch (e) { $('monthCreateErr').textContent = e.message; }
 });
 
@@ -454,11 +521,15 @@ async function loadMonthDetail(month) {
     (filteredStatuses.map((s) => `<tr><td>${escHtml(s.name)}</td><td>${s.submitted ? '提出済み' : '未提出'}</td><td>${s.submittedAt ? escHtml(s.submittedAt.slice(0, 16).replace('T', ' ')) : '-'}</td><td class="left">${renderRequestDaysHtml(s.request)}</td><td class="left">${s.request && s.request.note ? escHtml(s.request.note) : '<span class="muted">なし</span>'}</td></tr>`).join('') || '<tr><td colspan="5">該当する職員はいません</td></tr>') +
     '</table>';
 
+  const openStartInit = data.requestStartDate || (!isLockedPlan ? todayJstStr() : '');
+  const openDeadlineInit = data.requestDeadline || (!isLockedPlan ? addDaysStr(openStartInit || todayJstStr(), 7) : '');
+
   $('monthDetail').innerHTML = `
     <h3>${escHtml(month)}（状態: ${escHtml(STATUS_JA[data.status] || data.status)}）</h3>
+    <p class="muted">保存済みの募集期間: ${escHtml(data.requestStartDate || '未設定')} 〜 ${escHtml(data.requestDeadline || '未設定')}</p>
     <div class="row box">
-      <label>募集開始日 <input id="openStartDate" type="date" value="${escHtml(data.requestStartDate || '')}"></label>
-      <label>募集締切日 <input id="openDeadline" type="date" value="${escHtml(data.requestDeadline || '')}"></label>
+      <label>募集開始日 <input id="openStartDate" type="date" value="${escHtml(openStartInit)}"></label>
+      <label>募集締切日 <input id="openDeadline" type="date" value="${escHtml(openDeadlineInit)}"></label>
       <button id="openBtn" ${isLockedPlan ? 'disabled' : ''}>募集開始（リンクを自動送信）</button>
       <button class="primary" id="genBtn" ${isLockedPlan ? 'disabled' : ''}>叩き台を生成</button>
       <button class="primary" id="confirmBtn" ${isAggregated ? 'disabled' : ''}>確定する</button>
@@ -466,6 +537,7 @@ async function loadMonthDetail(month) {
       <button id="aggregateBtn" ${data.status !== 'confirmed' ? 'disabled' : ''}>集計済みにする（月締め）</button>
       <button id="jumpLeaveBtn">有給管理を開く</button>
     </div>
+    ${!isLockedPlan && (!data.requestStartDate || !data.requestDeadline) ? '<div class="muted">※未設定の募集期間には初期値を入れています。必要に応じて変更し「募集開始（リンクを自動送信）」を押すと保存されます。</div>' : ''}
     ${mailSummaryHtml}
     ${data.status === 'editing' ? '<div class="notice">※自動生成された表は<strong>叩き台（下書き）</strong>です。未達一覧と希望・備考を確認し、手直ししてから「確定する」を押してください。</div>' : ''}
     ${isLockedPlan ? '<p class="muted">※確定済み・集計済みの予定はロックされています（予定を差し替える場合は「確定を取り消す」を押してください）。</p>' : ''}
@@ -515,17 +587,20 @@ async function loadMonthDetail(month) {
   if (!isAggregated) $('monthDetail').querySelectorAll('[data-actual]').forEach((td) => td.addEventListener('click', () => openActual(td.dataset.actual, actuals, cellMap)));
   $('openBtn').addEventListener('click', async () => {
     try {
-      const r = await api('POST', `/api/months/${month}/open`, {
-        startDate: $('openStartDate').value || null,
-        deadline: $('openDeadline').value || null,
-      });
+      const startDate = readDateInput($('openStartDate'), '募集開始日');
+      const deadline = readDateInput($('openDeadline'), '募集締切日');
+      if (startDate && deadline && startDate > deadline) {
+        alert('募集締切日は募集開始日以降の日付を指定してください');
+        return;
+      }
+      const r = await api('POST', `/api/months/${month}/open`, { startDate, deadline });
       const failMsg = r.failed && r.failed.length ? `\n送信失敗: ${r.failed.map((f) => f.name).join(', ')}` : '';
       alert(`リンクを送信しました（成功 ${r.recipients.length}名）${failMsg}`);
-      loadMonthDetail(month);
+      await refreshMonthView(month);
     } catch (e) { alert('エラー: ' + e.message); }
   });
   $('genBtn').addEventListener('click', async () => {
-    try { await api('POST', `/api/months/${month}/generate`); loadMonthDetail(month); }
+    try { await api('POST', `/api/months/${month}/generate`); await refreshMonthView(month); }
     catch (e) { alert('エラー: ' + e.message); }
   });
   $('confirmBtn').addEventListener('click', () => openConfirmDialog());
@@ -536,12 +611,12 @@ async function loadMonthDetail(month) {
         edited.map((e) => `・${e.date} ${e.staffName}`).join('\n')
       : '確定を取り消して下書きに戻しますか？';
     if (!confirm(msg)) return;
-    try { await api('POST', `/api/months/${month}/unconfirm`); loadMonthDetail(month); }
+    try { await api('POST', `/api/months/${month}/unconfirm`); await refreshMonthView(month); }
     catch (e) { alert('エラー: ' + e.message); }
   });
   $('aggregateBtn').addEventListener('click', async () => {
     if (!confirm('この月を「集計済み（締め）」にします。締め後は実績の編集ができなくなり、休憩ルール変更の影響も受けなくなります。よろしいですか？')) return;
-    try { await api('POST', `/api/months/${month}/aggregate`); loadMonthDetail(month); }
+    try { await api('POST', `/api/months/${month}/aggregate`); await refreshMonthView(month); }
     catch (e) { alert('エラー: ' + e.message); }
   });
   if (!isLockedPlan) $('monthDetail').querySelectorAll('[data-cell]').forEach((td) => td.addEventListener('click', () => openCell(td.dataset.cell)));
@@ -561,7 +636,7 @@ $('confirmDialogOk').addEventListener('click', async () => {
   try {
     await api('POST', `/api/months/${currentMonth}/confirm`);
     $('confirmDialog').close();
-    loadMonthDetail(currentMonth);
+    await refreshMonthView(currentMonth);
   } catch (e) { alert('エラー: ' + e.message); }
 });
 

@@ -12,7 +12,7 @@ import type {
   Staff,
   StaffRequest,
 } from '../domain/types.ts';
-import { monthDates, todayJst } from '../domain/dates.ts';
+import { monthDates, normalizeDateInput, todayJst } from '../domain/dates.ts';
 import { generateDraft, checkUnmet } from '../domain/generate.ts';
 import { makeGrant, grantBalances, remainingDays, formatRemainingLeave } from '../domain/leave.ts';
 import { summarizeStaff, summarizeDraft, dailyHeadcount } from '../domain/aggregate.ts';
@@ -268,9 +268,12 @@ export class AppService {
       }
       const linkUrl = `${basePublic}/staff.html?t=${s.linkToken}${apiQuery}`;
       const subject = kind === 'open' ? `${m.month}のシフト希望のお願い` : `${m.month}の体制表が確定しました`;
+      const periodLine = m.requestStartDate
+        ? `募集開始: ${m.requestStartDate}\n締切: ${m.requestDeadline ?? '未設定'}`
+        : `締切: ${m.requestDeadline ?? '未設定'}`;
       const text =
         kind === 'open'
-          ? `${s.name}さん\n希望の入力はこちら: ${linkUrl}\n締切: ${m.requestDeadline ?? '未設定'}`
+          ? `${s.name}さん\n希望の入力はこちら: ${linkUrl}\n${periodLine}`
           : `${s.name}さん\n確定シフトの確認はこちら: ${linkUrl}`;
 
       const outcome = await this.mailer.send({
@@ -505,15 +508,50 @@ export class AppService {
     return [...data.months].sort((a, b) => a.month.localeCompare(b.month));
   }
 
-  async createMonth(uid: string, body: { month: string; startDate?: string | null; deadline?: string | null }) {
+  private parseOptionalDate(raw: unknown, label: string): string | null | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    if (typeof raw !== 'string') {
+      throw new HttpError(400, `${label}は YYYY-MM-DD 形式で入力してください`);
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const normalized = normalizeDateInput(trimmed);
+    if (!normalized) {
+      throw new HttpError(400, `${label}は YYYY-MM-DD 形式で入力してください`);
+    }
+    return normalized;
+  }
+
+  private applyRequestDates(m: MonthSchedule, body: Record<string, unknown>) {
+    const rawStart = body.startDate !== undefined ? body.startDate : body.requestStartDate;
+    const rawDeadline = body.deadline !== undefined ? body.deadline : body.requestDeadline;
+    const parsedStart = this.parseOptionalDate(rawStart, '募集開始日');
+    const parsedDeadline = this.parseOptionalDate(rawDeadline, '募集締切日');
+    if (parsedStart && parsedDeadline && parsedStart > parsedDeadline) {
+      throw new HttpError(400, '募集締切日は募集開始日以降の日付を指定してください');
+    }
+    if (parsedStart !== undefined) m.requestStartDate = parsedStart;
+    if (parsedDeadline !== undefined) m.requestDeadline = parsedDeadline;
+  }
+
+  async createMonth(
+    uid: string,
+    body: {
+      month: string;
+      startDate?: string | null;
+      deadline?: string | null;
+      requestStartDate?: string | null;
+      requestDeadline?: string | null;
+    },
+  ) {
     await this.billing.requireActiveBilling(uid);
     if (typeof body.month !== 'string' || !/^\d{4}-\d{2}$/.test(body.month)) {
       throw new HttpError(400, '対象月は YYYY-MM 形式で入力してください');
     }
     const data = await this.repo.loadFacility(uid);
     const m = this.ensureMonth(data, body.month);
-    if (body.startDate !== undefined) m.requestStartDate = body.startDate;
-    if (body.deadline !== undefined) m.requestDeadline = body.deadline;
+    this.applyRequestDates(m, body as unknown as Record<string, unknown>);
     await this.repo.saveFacility(uid, data);
     return m;
   }
@@ -537,7 +575,17 @@ export class AppService {
     };
   }
 
-  async openMonth(uid: string, month: string, body: { startDate?: string | null; deadline?: string | null }, apiBaseUrl?: string) {
+  async openMonth(
+    uid: string,
+    month: string,
+    body: {
+      startDate?: string | null;
+      deadline?: string | null;
+      requestStartDate?: string | null;
+      requestDeadline?: string | null;
+    },
+    apiBaseUrl?: string,
+  ) {
     await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
@@ -545,8 +593,7 @@ export class AppService {
     if (m.status === 'confirmed' || m.status === 'aggregated') {
       throw new HttpError(409, '確定済みまたは集計済みの月は募集開始できません');
     }
-    if (body.startDate !== undefined) m.requestStartDate = body.startDate;
-    if (body.deadline !== undefined) m.requestDeadline = body.deadline;
+    this.applyRequestDates(m, (body ?? {}) as unknown as Record<string, unknown>);
     m.status = 'collecting';
     const mail = await this.sendMonthMails(uid, data, m, 'open', apiBaseUrl);
     await this.repo.saveFacility(uid, data);
@@ -986,13 +1033,13 @@ export class AppService {
     };
   }
 
-  async getLinkMonth(token: string, month: string) {
+  async getLinkMonth(token: string, month: string, now?: Date) {
     const { data, staff } = await this.resolveStaffByToken(token);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
     const request = data.requests.find((r) => r.staffId === staff.id && r.month === month) ?? null;
     const myCells = m.status === 'confirmed' || m.status === 'aggregated' ? m.cells.filter((c) => c.staffId === staff.id) : [];
-    const isClosed = m.status !== 'collecting' || Boolean(m.requestDeadline && todayJst() > m.requestDeadline);
+    const isClosed = m.status !== 'collecting' || Boolean(m.requestDeadline && todayJst(now) > m.requestDeadline);
     return {
       month: m.month,
       status: m.status,
@@ -1006,12 +1053,12 @@ export class AppService {
     };
   }
 
-  async submitLinkRequest(token: string, month: string, body: any) {
+  async submitLinkRequest(token: string, month: string, body: any, now?: Date) {
     const { uid, data, staff } = await this.resolveStaffByToken(token);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
     if (m.status !== 'collecting') throw new HttpError(409, '希望の収集中ではありません');
-    if (m.requestDeadline && todayJst() > m.requestDeadline) throw new HttpError(409, '締切を過ぎています');
+    if (m.requestDeadline && todayJst(now) > m.requestDeadline) throw new HttpError(409, '締切を過ぎています');
     const existing = data.requests.find((r) => r.staffId === staff.id && r.month === month);
     const record: StaffRequest = {
       staffId: staff.id,

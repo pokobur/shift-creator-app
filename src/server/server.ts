@@ -14,7 +14,7 @@ import { makeGrant, grantBalances, remainingDays, formatRemainingLeave} from '..
 import { summarizeStaff, summarizeDraft, dailyHeadcount} from '../domain/aggregate.ts';
 import { makeXlsx, type CellValue} from './xlsx.ts';
 import { makeSchedulePdf, makeSummaryPdf} from './pdf.ts';
-import { monthDates, todayJst} from '../domain/dates.ts';
+import { monthDates, normalizeDateInput, todayJst} from '../domain/dates.ts';
 
 function send(res: ServerResponse, status: number, body: unknown): void {
 res.writeHead(status, { 'content-type': 'application/json; charset=utf-8'});
@@ -129,10 +129,13 @@ continue;
 }
 const linkUrl = `${baseUrl}/staff.html?t=${s.linkToken}`;
 if (kind === 'open') {
+const periodLine = m.requestStartDate
+? `募集開始: ${m.requestStartDate}\n締切: ${m.requestDeadline ?? '未設定'}`
+: `締切: ${m.requestDeadline ?? '未設定'}`;
 store.logMail(
 email,
 `${m.month}のシフト希望のお願い`,
-`${s.name}さん\n希望の入力はこちら: ${linkUrl}\n締切: ${m.requestDeadline ?? '未設定'}`,
+`${s.name}さん\n希望の入力はこちら: ${linkUrl}\n${periodLine}`,
 );
 } else {
 store.logMail(
@@ -489,9 +492,26 @@ const body = await readBody(req);
 if (typeof body.month !== 'string' || !/^\d{4}-\d{2}$/.test(body.month)) {
 return send(res, 400, { error: '対象月は YYYY-MM 形式で入力してください'});
 }
+const parseOptDate = (raw: unknown, label: string): string | null | undefined | 'INVALID' => {
+if (raw === undefined) return undefined;
+if (raw === null) return null;
+if (typeof raw !== 'string') return 'INVALID';
+const t = raw.trim();
+if (!t) return null;
+return normalizeDateInput(t) ?? 'INVALID';
+};
+const rawStart = body.startDate !== undefined ? body.startDate : body.requestStartDate;
+const rawDeadline = body.deadline !== undefined ? body.deadline : body.requestDeadline;
+const parsedStart = parseOptDate(rawStart, '募集開始日');
+const parsedDeadline = parseOptDate(rawDeadline, '募集締切日');
+if (parsedStart === 'INVALID') return send(res, 400, { error: '募集開始日は YYYY-MM-DD 形式で入力してください' });
+if (parsedDeadline === 'INVALID') return send(res, 400, { error: '募集締切日は YYYY-MM-DD 形式で入力してください' });
+if (parsedStart && parsedDeadline && parsedStart > parsedDeadline) {
+return send(res, 400, { error: '募集締切日は募集開始日以降の日付を指定してください' });
+}
 const m = store.ensureMonth(body.month);
-if (body.startDate !== undefined) m.requestStartDate = body.startDate;
-if (body.deadline!== undefined) m.requestDeadline = body.deadline;
+if (parsedStart !== undefined) m.requestStartDate = parsedStart;
+if (parsedDeadline !== undefined) m.requestDeadline = parsedDeadline;
 store.save();
 return send(res, 201, m);
 }
@@ -520,8 +540,25 @@ if (m.status === 'confirmed' || m.status === 'aggregated') {
 return send(res, 409, { error: '確定済みまたは集計済みの月は募集開始できません'});
 }
 const body = await readBody(req);
-if (body.startDate !== undefined) m.requestStartDate = body.startDate;
-if (body.deadline!== undefined) m.requestDeadline = body.deadline;
+const parseOptDate = (raw: unknown): string | null | undefined | 'INVALID' => {
+if (raw === undefined) return undefined;
+if (raw === null) return null;
+if (typeof raw !== 'string') return 'INVALID';
+const t = raw.trim();
+if (!t) return null;
+return normalizeDateInput(t) ?? 'INVALID';
+};
+const rawStart = body.startDate !== undefined ? body.startDate : body.requestStartDate;
+const rawDeadline = body.deadline !== undefined ? body.deadline : body.requestDeadline;
+const parsedStart = parseOptDate(rawStart);
+const parsedDeadline = parseOptDate(rawDeadline);
+if (parsedStart === 'INVALID') return send(res, 400, { error: '募集開始日は YYYY-MM-DD 形式で入力してください' });
+if (parsedDeadline === 'INVALID') return send(res, 400, { error: '募集締切日は YYYY-MM-DD 形式で入力してください' });
+if (parsedStart && parsedDeadline && parsedStart > parsedDeadline) {
+return send(res, 400, { error: '募集締切日は募集開始日以降の日付を指定してください' });
+}
+if (parsedStart !== undefined) m.requestStartDate = parsedStart;
+if (parsedDeadline !== undefined) m.requestDeadline = parsedDeadline;
 m.status = 'collecting';
 const mail = sendMonthMails(m, 'open', baseUrlOf(req));
 store.save();

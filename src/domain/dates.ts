@@ -49,3 +49,19 @@ export function todayJst(now: Date = new Date()): string {
     day: '2-digit',
   }).format(now);
 }
+
+/** 暦日文字列（YYYY-MM-DD / YYYY/M/D 等）を正規化し、実在日付のみ 'YYYY-MM-DD' で返す */
+export function normalizeDateInput(raw: string): string | null {
+  const s = raw.trim().replace(/\//g, '-');
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return formatDate(y, mo, d);
+}

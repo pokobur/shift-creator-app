@@ -10,6 +10,7 @@ import { createAppServer } from '../src/server/server.ts';
 import { MemoryMultiFacilityRepo } from '../src/core/repository.ts';
 import { ResendMailer, type FetchLike } from '../src/core/mailer.ts';
 import { AppService, HttpError } from '../src/core/service.ts';
+import { normalizeDateInput } from '../src/domain/dates.ts';
 
 const weekdayHours = {
   0: null,
@@ -186,4 +187,117 @@ test('ソースコード内シークレット非混入チェック', () => {
     assert.ok(!/AIza[0-9A-Za-z_-]{20,}/.test(content), `Firebase API key found in ${f}`);
     assert.ok(!/\bre_[0-9A-Za-z_]{12,}/.test(content), `Resend API key found in ${f}`);
   }
+});
+
+test('募集期間(開始日・締切日)の保存・メール・職員締切閉鎖と月一覧同期', async () => {
+  // normalizeDateInput の境界チェック
+  assert.equal(normalizeDateInput('2026-12-12'), '2026-12-12');
+  assert.equal(normalizeDateInput(' 2026/1/5 '), '2026-01-05');
+  assert.equal(normalizeDateInput('2026-02-30'), null);
+  assert.equal(normalizeDateInput('2026-12'), null);
+
+  const sentBodies: string[] = [];
+  const fetchMock: FetchLike = async (_url, init) => {
+    const parsed = JSON.parse(String(init?.body ?? '{}'));
+    sentBodies.push(String(parsed.text ?? ''));
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { id: `email-${sentBodies.length}` };
+      },
+    };
+  };
+
+  const repo = new MemoryMultiFacilityRepo();
+  const service = new AppService(repo, new ResendMailer(fetchMock));
+  const uid = 'uid-period-test';
+  await service.putMailConfig(uid, {
+    resendApiKey: 're_dummy_secret_key_0001',
+    fromEmail: 'noreply@mail.example.test',
+    appPublicUrl: 'https://shift-creator-app.plyo.blog',
+  });
+  const st = await service.createStaff(uid, {
+    name: 'テスト職員',
+    email: 'staff@example.com',
+    employmentType: 'fulltime',
+    weeklyMaxHours: 40,
+    prescribedHoursPerDay: 8,
+    monthlyPublicHolidays: 9,
+    weekdayHours,
+  });
+
+  // 1) createMonth で開始日・締切日が正規化されて保存され、月一覧・詳細・職員概要に反映されること
+  await service.createMonth(uid, { month: '2027-01', startDate: '2026/12/12', deadline: '2026-12-20' });
+  let list = await service.listMonths(uid);
+  assert.equal(list[0].requestStartDate, '2026-12-12');
+  assert.equal(list[0].requestDeadline, '2026-12-20');
+  let detail = await service.getMonth(uid, '2027-01');
+  assert.equal(detail.requestStartDate, '2026-12-12');
+  assert.equal(detail.requestDeadline, '2026-12-20');
+  const overview = await service.getLinkOverview(st.linkToken);
+  assert.equal(overview.months[0].startDate, '2026-12-12');
+  assert.equal(overview.months[0].deadline, '2026-12-20');
+
+  // 2) 不正な日付形式・開始日>締切日の逆転は 400 エラーになること
+  await assert.rejects(
+    () => service.createMonth(uid, { month: '2027-02', startDate: '2026-02-30', deadline: '2026-12-20' }),
+    (e: any) => e instanceof HttpError && e.status === 400,
+  );
+  await assert.rejects(
+    () => service.openMonth(uid, '2027-01', { startDate: '2026-12-25', deadline: '2026-12-20' }),
+    (e: any) => e instanceof HttpError && e.status === 400,
+  );
+
+  // 3) openMonth で募集期間を更新して送信 → メール本文・一覧・詳細・職員画面に反映されること
+  await service.openMonth(uid, '2027-01', { startDate: '2026-12-10', deadline: '2026-12-20' });
+  assert.equal(sentBodies.length, 1);
+  assert.ok(sentBodies[0].includes('募集開始: 2026-12-10'));
+  assert.ok(sentBodies[0].includes('締切: 2026-12-20'));
+
+  list = await service.listMonths(uid);
+  assert.equal(list[0].requestStartDate, '2026-12-10');
+  assert.equal(list[0].requestDeadline, '2026-12-20');
+  detail = await service.getMonth(uid, '2027-01');
+  assert.equal(detail.requestStartDate, '2026-12-10');
+  assert.equal(detail.requestDeadline, '2026-12-20');
+
+  // 4) 締切当日 (JST 23:59:59) は提出可、翌日 (JST 00:00:00) はフォームが閉じ提出も 409 になること
+  const beforeClose = new Date('2026-12-20T23:59:59+09:00');
+  const linkOpen = await service.getLinkMonth(st.linkToken, '2027-01', beforeClose);
+  assert.equal(linkOpen.requestStartDate, '2026-12-10');
+  assert.equal(linkOpen.deadline, '2026-12-20');
+  assert.equal(linkOpen.isClosed, false);
+  const subRes = await service.submitLinkRequest(
+    st.linkToken,
+    '2027-01',
+    { days: { 5: { kind: 'off' } }, note: '締切内テスト' },
+    beforeClose,
+  );
+  assert.equal(subRes.ok, true);
+
+  const afterClose = new Date('2026-12-21T00:00:00+09:00');
+  const linkClosed = await service.getLinkMonth(st.linkToken, '2027-01', afterClose);
+  assert.equal(linkClosed.requestStartDate, '2026-12-10');
+  assert.equal(linkClosed.deadline, '2026-12-20');
+  assert.equal(linkClosed.isClosed, true);
+  await assert.rejects(
+    () => service.submitLinkRequest(st.linkToken, '2027-01', { days: {} }, afterClose),
+    (e: any) => e instanceof HttpError && e.status === 409,
+  );
+
+  // 5) 管理UI (docs/index.html, public/admin.html) と職員UI (docs/staff.html) の組み込み検証
+  const root = new URL('..', import.meta.url).pathname;
+  for (const relPath of ['docs/index.html', 'public/admin.html']) {
+    const html = readFileSync(join(root, relPath), 'utf-8');
+    assert.ok(html.includes('function readDateInput('), `${relPath} missing readDateInput`);
+    assert.ok(html.includes('validity.badInput'), `${relPath} missing badInput check`);
+    assert.ok(html.includes('async function refreshMonthView('), `${relPath} missing refreshMonthView`);
+    // 募集開始・生成・確定・確定取消・集計済みの全操作後に一覧＋詳細が両方再読込されること
+    const refreshCalls = html.match(/await refreshMonthView\(/g) ?? [];
+    assert.ok(refreshCalls.length >= 5, `${relPath} expected >= 5 refreshMonthView calls, got ${refreshCalls.length}`);
+  }
+  const staffHtml = readFileSync(join(root, 'docs/staff.html'), 'utf-8');
+  assert.ok(staffHtml.includes("if (data.status === 'collecting' && !data.isClosed)"));
+  assert.ok(staffHtml.includes("if (data.status === 'collecting' && data.isClosed)"));
 });
