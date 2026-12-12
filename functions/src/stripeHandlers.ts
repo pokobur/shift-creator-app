@@ -137,6 +137,7 @@ export async function createCheckoutSessionForUid(args: {
       client_reference_id: uid,
       locale: 'ja',
       allow_promotion_codes: false,
+      managed_payments: { enabled: false },
       metadata: {
         firebaseUid: uid,
         app: APP_IDENTIFIER,

@@ -346,3 +346,13 @@ test('ソースコード内にStripeシークレット類がハードコード�
     assert.ok(!/whsec_[0-9A-Za-z]{12,}/.test(content), `Stripe webhook secret found in ${f}`);
   }
 });
+
+test('Checkout作成で Managed Payments を明示的に無効化していること', () => {
+  const root = new URL('..', import.meta.url).pathname;
+  const stripeHandlersTs = readFileSync(join(root, 'functions/src/stripeHandlers.ts'), 'utf-8');
+  const checkoutFnMatch = stripeHandlersTs.match(
+    /export async function createCheckoutSessionForUid[\s\S]*?export async function createPortalSessionForUid/,
+  );
+  assert.ok(checkoutFnMatch, 'createCheckoutSessionForUid function not found');
+  assert.ok(checkoutFnMatch[0].includes('managed_payments: { enabled: false }'));
+});
