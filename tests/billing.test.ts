@@ -320,6 +320,14 @@ test('シークレット形式検証とエラー文の伏せ字化・汎用メ�
   const indexHtml = readFileSync(join(root, 'docs/index.html'), 'utf-8');
   assert.ok(!indexHtml.includes("alert('決済画面を開けませんでした: '"));
   assert.ok(!indexHtml.includes("alert('契約管理画面を開けませんでした: '"));
+
+  // logStripeApiError が firebase-functions logger の message 予約キーと衝突せず stripeMessage / stripeParam を記録すること
+  const stripeHandlersTs = readFileSync(join(root, 'functions/src/stripeHandlers.ts'), 'utf-8');
+  const logFnMatch = stripeHandlersTs.match(/function logStripeApiError[\s\S]*?\n\}/);
+  assert.ok(logFnMatch, 'logStripeApiError function not found');
+  assert.ok(logFnMatch[0].includes('stripeMessage: redactSensitiveText('));
+  assert.ok(logFnMatch[0].includes('stripeParam:'));
+  assert.ok(!/\bmessage:\s*redactSensitiveText/.test(logFnMatch[0]));
 });
 
 test('ソースコード内にStripeシークレット類がハードコードされていないこと', () => {

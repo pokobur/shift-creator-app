@@ -48,14 +48,21 @@ function resolveReturnBaseUrl(rawUrl?: string): string {
 
 function logStripeApiError(context: string, err: unknown, extra: Record<string, unknown> = {}): void {
   const rawMessage = err instanceof Error ? err.message : String(err);
-  const stripeErr = err as { type?: unknown; code?: unknown; requestId?: unknown; statusCode?: unknown } | null;
+  const stripeErr = err as {
+    type?: unknown;
+    code?: unknown;
+    param?: unknown;
+    requestId?: unknown;
+    statusCode?: unknown;
+  } | null;
   logger.error(context, {
     ...extra,
     stripeType: typeof stripeErr?.type === 'string' ? stripeErr.type : undefined,
     stripeCode: typeof stripeErr?.code === 'string' ? stripeErr.code : undefined,
+    stripeParam: typeof stripeErr?.param === 'string' ? stripeErr.param : undefined,
     stripeRequestId: typeof stripeErr?.requestId === 'string' ? stripeErr.requestId : undefined,
     stripeStatusCode: typeof stripeErr?.statusCode === 'number' ? stripeErr.statusCode : undefined,
-    message: redactSensitiveText(rawMessage),
+    stripeMessage: redactSensitiveText(rawMessage),
   });
 }
 
