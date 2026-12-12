@@ -8,7 +8,12 @@ import {
   createInitialTrialDoc,
   evaluateBillingAccess,
   isShiftCreatorEvent,
+  redactSensitiveText,
   selectReminderMilestone,
+  toSafeBillingClientError,
+  validateStripePriceId,
+  validateStripeSecretKey,
+  validateStripeWebhookSecret,
 } from '../src/domain/billing.ts';
 import { MemoryMultiFacilityRepo } from '../src/core/repository.ts';
 import { ResendMailer, type FetchLike } from '../src/core/mailer.ts';
@@ -258,6 +263,63 @@ test('体験終了通知スイープ: Resend送信・未設定時スキップ記
   const sweep2 = await service.billing.runDailyTrialReminderSweep(now + 1000);
   assert.equal(sweep2.sent, 0);
   assert.equal(sweep2.skippedNoMailConfig, 0);
+});
+
+test('シークレット形式検証とエラー文の伏せ字化・汎用メッセージ化', () => {
+  // STRIPE_SECRET_KEY: sk_ で始まること。失敗オブジェクトに元の値を含まない
+  assert.deepEqual(validateStripeSecretKey(' sk_test_abc123 '), { ok: true, value: 'sk_test_abc123' });
+  assert.deepEqual(validateStripeSecretKey('sk_live_xyz999'), { ok: true, value: 'sk_live_xyz999' });
+  const badSecretVal = 'pk_test_SHOULD_NOT_LEAK_123';
+  const badSec = validateStripeSecretKey(badSecretVal);
+  assert.deepEqual(badSec, { ok: false, secretName: 'STRIPE_SECRET_KEY', reason: 'invalid_format' });
+  assert.ok(!JSON.stringify(badSec).includes(badSecretVal));
+  assert.deepEqual(validateStripeSecretKey(''), { ok: false, secretName: 'STRIPE_SECRET_KEY', reason: 'missing' });
+
+  // STRIPE_PRICE_MONTHLY / STRIPE_PRICE_YEARLY: price_ で始まること
+  assert.deepEqual(validateStripePriceId('price_month_001', 'STRIPE_PRICE_MONTHLY'), {
+    ok: true,
+    value: 'price_month_001',
+  });
+  const wrongPriceVal = 'sk_test_LEAKED_IN_PRICE_999';
+  const badPrice = validateStripePriceId(wrongPriceVal, 'STRIPE_PRICE_MONTHLY');
+  assert.deepEqual(badPrice, { ok: false, secretName: 'STRIPE_PRICE_MONTHLY', reason: 'invalid_format' });
+  assert.ok(!JSON.stringify(badPrice).includes(wrongPriceVal));
+  assert.deepEqual(validateStripePriceId('', 'STRIPE_PRICE_YEARLY'), {
+    ok: false,
+    secretName: 'STRIPE_PRICE_YEARLY',
+    reason: 'missing',
+  });
+
+  // STRIPE_WEBHOOK_SECRET: whsec_ で始まること
+  assert.deepEqual(validateStripeWebhookSecret('whsec_secret123'), { ok: true, value: 'whsec_secret123' });
+  const badWhVal = 'wh_wrong_123';
+  const badWh = validateStripeWebhookSecret(badWhVal);
+  assert.deepEqual(badWh, { ok: false, secretName: 'STRIPE_WEBHOOK_SECRET', reason: 'invalid_format' });
+  assert.ok(!JSON.stringify(badWh).includes(badWhVal));
+
+  // エラー文中のシークレット値・価格ID伏せ字化
+  const rawErr = "[req_123] No such price: 'sk_test_51ABCsecretKEY999' / price_12345 / whsec_99999 / re_secret_abc";
+  const redacted = redactSensitiveText(rawErr);
+  assert.ok(!redacted.includes('sk_test_'));
+  assert.ok(!redacted.includes('price_12345'));
+  assert.ok(!redacted.includes('whsec_99999'));
+  assert.ok(!redacted.includes('re_secret_abc'));
+  assert.ok(redacted.includes('[REDACTED]'));
+
+  // クライアント向け汎用文言に機密値や req_ が含まれないこと
+  for (const act of ['checkout', 'portal', 'status', 'webhook'] as const) {
+    const msg = toSafeBillingClientError(act);
+    assert.ok(msg.length > 0);
+    assert.ok(!msg.includes('sk_'));
+    assert.ok(!msg.includes('price_'));
+    assert.ok(!msg.includes('req_'));
+  }
+
+  // フロント側 startCheckout / openPortal が生エラー文を alert に連結していないこと
+  const root = new URL('..', import.meta.url).pathname;
+  const indexHtml = readFileSync(join(root, 'docs/index.html'), 'utf-8');
+  assert.ok(!indexHtml.includes("alert('決済画面を開けませんでした: '"));
+  assert.ok(!indexHtml.includes("alert('契約管理画面を開けませんでした: '"));
 });
 
 test('ソースコード内にStripeシークレット類がハードコードされていないこと', () => {

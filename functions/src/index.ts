@@ -5,6 +5,7 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { ResendMailer } from './_shared/core/mailer.ts';
 import { AppService, HttpError } from './_shared/core/service.ts';
+import { redactSensitiveText, toSafeBillingClientError } from './_shared/domain/billing.ts';
 import { FirestoreFacilityRepo } from './firestoreRepo.ts';
 import {
   STRIPE_PRICE_MONTHLY,
@@ -117,7 +118,16 @@ export const api = onRequest(
 
       // 課金・バックアップ（停止中も利用可能）
       if (path === '/api/billing/status' && method === 'GET') {
-        res.status(200).json(await service.getBillingStatus(uid, email));
+        try {
+          res.status(200).json(await service.getBillingStatus(uid, email));
+        } catch (err) {
+          if (err instanceof HttpError) throw err;
+          logger.error('getBillingStatus failed', {
+            uid,
+            error: redactSensitiveText(err instanceof Error ? err.message : String(err)),
+          });
+          throw new HttpError(500, toSafeBillingClientError('status'));
+        }
         return;
       }
       if (path === '/api/billing/checkout' && method === 'POST') {
@@ -278,13 +288,18 @@ export const api = onRequest(
     } catch (e) {
       if (e instanceof HttpError) {
         res.status(e.status).json({
-          error: e.message,
+          error: redactSensitiveText(e.message),
           ...(e.code ? { code: e.code } : {}),
           ...(e.details !== undefined ? { details: e.details } : {}),
         });
         return;
       }
-      res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+      logger.error('api unhandled error', {
+        path: req.path,
+        method: req.method,
+        error: redactSensitiveText(e instanceof Error ? e.message : String(e)),
+      });
+      res.status(500).json({ error: '処理中にエラーが発生しました。時間をおいて再度お試しください。' });
     }
   },
 );

@@ -402,3 +402,61 @@ export function isShiftCreatorEvent(args: {
     (args.yearlyPriceId && pid === args.yearlyPriceId.trim()),
   );
 }
+
+export type StripeSecretName =
+  | 'STRIPE_SECRET_KEY'
+  | 'STRIPE_WEBHOOK_SECRET'
+  | 'STRIPE_PRICE_MONTHLY'
+  | 'STRIPE_PRICE_YEARLY';
+
+export type SecretValidationResult =
+  | { ok: true; value: string }
+  | { ok: false; secretName: StripeSecretName; reason: 'missing' | 'invalid_format' };
+
+export function validateStripeSecretKey(raw: string): SecretValidationResult {
+  const value = (raw ?? '').trim();
+  if (!value) return { ok: false, secretName: 'STRIPE_SECRET_KEY', reason: 'missing' };
+  if (!value.startsWith('sk_')) return { ok: false, secretName: 'STRIPE_SECRET_KEY', reason: 'invalid_format' };
+  return { ok: true, value };
+}
+
+export function validateStripePriceId(
+  raw: string,
+  secretName: 'STRIPE_PRICE_MONTHLY' | 'STRIPE_PRICE_YEARLY',
+): SecretValidationResult {
+  const value = (raw ?? '').trim();
+  if (!value) return { ok: false, secretName, reason: 'missing' };
+  if (!value.startsWith('price_')) return { ok: false, secretName, reason: 'invalid_format' };
+  return { ok: true, value };
+}
+
+export function validateStripeWebhookSecret(raw: string): SecretValidationResult {
+  const value = (raw ?? '').trim();
+  if (!value) return { ok: false, secretName: 'STRIPE_WEBHOOK_SECRET', reason: 'missing' };
+  if (!value.startsWith('whsec_')) return { ok: false, secretName: 'STRIPE_WEBHOOK_SECRET', reason: 'invalid_format' };
+  return { ok: true, value };
+}
+
+export function redactSensitiveText(raw: string): string {
+  return String(raw ?? '')
+    .replace(/\b[spr]k_(test|live)_[0-9A-Za-z]+\b/g, '[REDACTED]')
+    .replace(/\bwhsec_[0-9A-Za-z]+\b/g, '[REDACTED]')
+    .replace(/\bprice_[0-9A-Za-z]+\b/g, '[REDACTED]')
+    .replace(/\bre_[0-9A-Za-z_]+\b/g, '[REDACTED]')
+    .replace(/\bAIza[0-9A-Za-z_-]{15,}\b/g, '[REDACTED]');
+}
+
+export type BillingClientAction = 'checkout' | 'portal' | 'status' | 'webhook';
+
+export function toSafeBillingClientError(action: BillingClientAction): string {
+  switch (action) {
+    case 'checkout':
+      return '決済画面を開けませんでした。時間をおいて再度お試しください。';
+    case 'portal':
+      return '契約管理画面を開けませんでした。時間をおいて再度お試しください。';
+    case 'status':
+      return 'ご契約状況の取得に失敗しました。時間をおいて再度お試しください。';
+    case 'webhook':
+      return 'Webhook processing failed';
+  }
+}
