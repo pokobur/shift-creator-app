@@ -356,3 +356,31 @@ test('Checkout作成で Managed Payments を明示的に無効化しているこ
   assert.ok(checkoutFnMatch, 'createCheckoutSessionForUid function not found');
   assert.ok(checkoutFnMatch[0].includes('managed_payments: { enabled: false }'));
 });
+
+test('利用規約・プライバシーポリシーへのリンクが3箇所に新規タブ指定で配置されていること', () => {
+  const root = new URL('..', import.meta.url).pathname;
+  const indexHtml = readFileSync(join(root, 'docs/index.html'), 'utf-8');
+  const termsUrl = 'https://www.plyo.blog/shift-terms/';
+  const privacyUrl = 'https://www.plyo.blog/shift-privacy-policy/';
+  assert.ok(indexHtml.includes(termsUrl));
+  assert.ok(indexHtml.includes(privacyUrl));
+
+  // 1. ログイン・初回作成画面
+  const loginSection = indexHtml.match(/<section id="loginView"[\s\S]*?<\/section>/);
+  assert.ok(loginSection, '#loginView not found');
+  assert.ok(loginSection[0].includes(`href="${termsUrl}" target="_blank" rel="noopener noreferrer"`));
+  assert.ok(loginSection[0].includes(`href="${privacyUrl}" target="_blank" rel="noopener noreferrer"`));
+
+  // legalLinksHtml helper が両URLを target="_blank" で描画すること
+  const helperMatch = indexHtml.match(/function legalLinksHtml[\s\S]*?\n\}/);
+  assert.ok(helperMatch, 'legalLinksHtml not found');
+  assert.ok(helperMatch[0].includes('target="_blank" rel="noopener noreferrer"'));
+  assert.ok(helperMatch[0].includes('${TERMS_URL}'));
+  assert.ok(helperMatch[0].includes('${PRIVACY_URL}'));
+
+  // 2. 施設設定「ご利用プラン・お支払い」付近 & 3. 停止画面
+  const suspendedMatch = indexHtml.match(/function renderBillingSuspended[\s\S]*?\n\}/);
+  assert.ok(suspendedMatch && suspendedMatch[0].includes('legalLinksHtml('), 'renderBillingSuspended missing legalLinksHtml');
+  const settingsMatch = indexHtml.match(/function renderBillingSettings[\s\S]*?\n\}/);
+  assert.ok(settingsMatch && settingsMatch[0].includes('legalLinksHtml('), 'renderBillingSettings missing legalLinksHtml');
+});

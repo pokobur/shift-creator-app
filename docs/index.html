@@ -55,6 +55,8 @@
   .plan-card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; background: #fff; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
   .plan-card.recommended { border: 2px solid #5f9e6e; background: #f8fcf8; }
   .price-big { font-size: 20px; font-weight: bold; color: #366a42; margin: 4px 0; }
+  .legal-links { margin-top: 10px; font-size: 12px; color: #666; }
+  .legal-links a { color: #3d754c; text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -107,6 +109,7 @@
       <span class="err" id="loginErr"></span>
     </div>
     <p class="muted" id="loginFacilityHint">1施設1アカウントでログインします。自施設のデータのみにアクセスできます。</p>
+    <p class="legal-links">ご利用前に <a href="https://www.plyo.blog/shift-terms/" target="_blank" rel="noopener noreferrer">利用規約</a> ・ <a href="https://www.plyo.blog/shift-privacy-policy/" target="_blank" rel="noopener noreferrer">プライバシーポリシー</a> をご確認ください。</p>
   </section>
 
   <div id="billingBanner" style="display:none"></div>
@@ -519,6 +522,13 @@ function formatBillingDate(ms) {
   }).format(new Date(ms));
 }
 
+const TERMS_URL = 'https://www.plyo.blog/shift-terms/';
+const PRIVACY_URL = 'https://www.plyo.blog/shift-privacy-policy/';
+
+function legalLinksHtml(prefix = '') {
+  return `<p class="legal-links">${escHtml(prefix)}<a href="${TERMS_URL}" target="_blank" rel="noopener noreferrer">利用規約</a> ・ <a href="${PRIVACY_URL}" target="_blank" rel="noopener noreferrer">プライバシーポリシー</a>${prefix ? ' をご確認ください。' : ''}</p>`;
+}
+
 function planCardsHtml(busy) {
   return `<div class="plans-grid">
     <div class="plan-card">
@@ -662,6 +672,7 @@ function renderBillingSuspended(b) {
     ${b.suspendReason === 'unpaid' && b.hasStripeCustomer ? `<div class="box"><p>お支払い方法を更新すると利用を再開できます。</p><button class="primary" data-portal ${billingBusyAction ? 'disabled' : ''}>${billingBusyAction === 'portal' ? '開いています…' : 'お支払い方法を更新（Stripe）'}</button></div>` : ''}
     <h3>1. 有料プランを申し込んで利用を再開する</h3>
     ${planCardsHtml(billingBusyAction)}
+    ${legalLinksHtml('お申し込み前に ')}
     <h3 style="margin-top:16px">2. データのバックアップを書き出す</h3>
     <p class="muted">登録済みの職員・体制表・有給履歴・実績データを JSON ファイルとして保存できます。</p>
     <button data-backup>データのバックアップを書き出す（JSON）</button>
@@ -701,6 +712,7 @@ function renderBillingSettings(b) {
   el.innerHTML = `<h3>ご利用プラン・お支払い</h3>
     <div class="row"><strong>${escHtml(statusLabel)}</strong>${planLabel ? `<span class="badge">${escHtml(planLabel)}</span>` : ''}</div>
     ${detailHtml}
+    ${legalLinksHtml('お申し込み・ご利用にあたっては ')}
     <div style="margin-top:10px"><button data-backup>データのバックアップを書き出す（JSON）</button></div>`;
   bindBillingActionButtons(el);
 }
