@@ -47,6 +47,13 @@
   .legend-box { display: inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 4px; border: 1px solid #ccc; }
   dialog { border: 1px solid #bbb; border-radius: 8px; padding: 16px; max-width: 680px; width: 92vw; }
   dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+  .closed-col { background: #f5ebeb !important; }
+  .note-row th, .note-row td { background: #fafaf7; font-size: 11px; color: #444; max-width: 90px; white-space: normal; word-break: break-word; }
+  .day-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .day-chip { font-size: 11px; padding: 3px 6px; border: 1px solid #ccc; border-radius: 5px; background: #fff; cursor: pointer; }
+  .day-chip.closed { background: #fbeaea; border-color: #d99; color: #822; font-weight: bold; }
+  .day-chip.has-note { border-color: #5f9e6e; background: #eef7ef; }
+  .preset-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 </style>
 </head>
 <body>
@@ -178,6 +185,7 @@
   <div class="row"><label>氏名 <input id="dlgStName" style="width:200px"></label> <label>メールアドレス <input id="dlgStEmail" type="email" style="width:240px"></label></div>
   <div class="row">
     <label>公休目標日数（月あたり） <input id="dlgStTarget" type="number" min="0" value="8" style="width:70px"></label>
+    <label>週あたり勤務日数の目安（任意・1〜7） <input id="dlgStWeeklyDays" type="number" min="1" max="7" placeholder="なし" style="width:80px"></label>
     <label>1日の所定労働時間（時間） <input id="dlgStHours" type="number" min="1" step="0.5" value="8" style="width:70px"></label>
   </div>
   <div class="row" id="dlgStGroupWrap" style="display:none">
@@ -201,6 +209,13 @@
 
 <dialog id="cellDialog">
   <h3 id="cellTitle"></h3>
+  <div class="preset-row">
+    <span class="muted">よく使う例外：</span>
+    <button type="button" data-cell-preset="training">研修（勤務）</button>
+    <button type="button" data-cell-preset="compoff">振休（休み）</button>
+    <button type="button" data-cell-preset="help">ヘルプ出勤</button>
+    <button type="button" data-cell-preset="pub">公休</button>
+  </div>
   <div class="row">
     <label>区分
       <select id="cellKind">
@@ -211,10 +226,13 @@
       </select>
     </label>
   </div>
-  <div id="cellWorkWrap" class="row">
-    <label id="cellShiftTypeWrap" style="display:none">シフト種別 <select id="cellShiftType"></select></label>
-    <label>開始 <input id="cellStart" type="time"></label>
-    <label>終了 <input id="cellEnd" type="time"></label>
+  <div id="cellWorkWrap">
+    <div class="row">
+      <label id="cellShiftTypeWrap" style="display:none">シフト種別 <select id="cellShiftType"></select></label>
+      <label>開始 <input id="cellStart" type="time"></label>
+      <label>終了 <input id="cellEnd" type="time"></label>
+    </div>
+    <div class="preset-row" id="cellTimePresets"></div>
   </div>
   <div id="cellLeaveWrap" class="row" style="display:none">
     <label>有給の単位
@@ -225,6 +243,9 @@
       </select>
     </label>
     <label id="cellLeaveHoursWrap" style="display:none">時間数 <input id="cellLeaveHours" type="number" step="0.5" min="0.5" style="width:70px"></label>
+  </div>
+  <div class="row">
+    <label>例外メモ・ラベル（任意） <input id="cellNote" style="width:240px" maxlength="40" placeholder="例：研修、振休、ヘルプ"></label>
   </div>
   <div class="row" style="margin-top:10px">
     <button class="primary" id="cellSave">保存</button>
@@ -269,9 +290,52 @@
     </label>
     <label>時間数 <input id="actualLeaveHours" type="number" step="0.5" min="0.5" style="width:70px"></label>
   </div>
+  <div class="row">
+    <label>例外メモ・ラベル（任意） <input id="actualNote" style="width:240px" maxlength="40" placeholder="例：研修、振休、ヘルプ"></label>
+    <button type="button" data-actual-preset="training">研修</button>
+    <button type="button" data-actual-preset="compoff">振休</button>
+    <button type="button" data-actual-preset="help">ヘルプ</button>
+  </div>
   <div class="row" style="margin-top:10px">
     <button class="primary" id="actualSave">保存</button>
     <button id="actualCancel">閉じる</button>
+  </div>
+</dialog>
+
+<dialog id="dayInfoDialog">
+  <h3 id="dayInfoTitle"></h3>
+  <div class="row">
+    <label><input type="checkbox" id="dayInfoClosed"> 休所日にする（全員休み・必要人数判定から除外）</label>
+  </div>
+  <div class="row">
+    <label style="width:100%">この日の備考（例：始業式、授業参観、研修、短縮授業）<br>
+      <input id="dayInfoNote" style="width:100%" maxlength="120" placeholder="未設定にする場合は空欄">
+    </label>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" id="dayInfoSave">保存</button>
+    <button id="dayInfoCancel">閉じる</button>
+  </div>
+</dialog>
+
+<dialog id="adminRequestDialog">
+  <h3 id="adminReqTitle"></h3>
+  <div id="adminReqDays" style="max-height:52vh;overflow-y:auto;border:1px solid #eee;padding:8px;margin-bottom:8px"></div>
+  <div class="row"><label style="width:100%">備考<br><textarea id="adminReqNote" rows="2" style="width:100%"></textarea></label></div>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" id="adminReqSave">保存</button>
+    <button id="adminReqCancel">キャンセル</button>
+  </div>
+</dialog>
+
+<dialog id="helpStaffDialog">
+  <h3>ヘルプ職員の簡易追加</h3>
+  <p class="muted">全曜日を「休み（基準なし）」・公休目標0で登録します。追加後、体制表の「+」セルをクリックして必要な日だけ勤務を入れられます。</p>
+  <div class="row"><label>氏名 <input id="helpStName" style="width:220px" placeholder="例：応援 太郎"></label></div>
+  <div class="row"><label>メールアドレス（任意） <input id="helpStEmail" type="email" style="width:260px" placeholder="省略可"></label></div>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" id="helpStaffSave">追加する</button>
+    <button id="helpStaffCancel">キャンセル</button>
   </div>
 </dialog>
 
@@ -341,20 +405,25 @@ function daysOf(month) {
   return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
 }
 
-function cellDisplayLabel(c, shiftTypes) {
-  if (!c) return '';
+function cellDisplayLabel(c, shiftTypes, isClosed) {
+  if (!c) return isClosed ? '休所' : '';
+  const note = c.note ? String(c.note).trim() : '';
   if (c.kind === 'work') {
     const st = c.shiftTypeId && shiftTypes ? shiftTypes.find((t) => t.id === c.shiftTypeId) : null;
     const tm = `${c.start || ''}-${c.end || ''}`;
     const leaveSuffix = c.leaveUnit === 'half' ? '+半休' : c.leaveUnit === 'hours' ? `+有給${c.leaveHours ?? 0}h` : '';
-    return (st ? `${st.name} ` : '') + tm + leaveSuffix;
+    const prefix = note && st ? `${note}/${st.name} ` : note ? `${note} ` : st ? `${st.name} ` : '';
+    return prefix + tm + leaveSuffix;
   }
   if (c.kind === 'leave') {
-    if (c.leaveUnit === 'half') return '有給(半日)';
-    if (c.leaveUnit === 'hours') return `有給(${c.leaveHours ?? 0}h)`;
-    return '有給';
+    const base = c.leaveUnit === 'half' ? '有給(半日)' : c.leaveUnit === 'hours' ? `有給(${c.leaveHours ?? 0}h)` : '有給';
+    return note ? `${base}(${note})` : base;
   }
-  return KIND_JA[c.kind] || c.kind;
+  if (c.kind === 'off') {
+    return note || (isClosed ? '休所' : '休み');
+  }
+  const base = KIND_JA[c.kind] || c.kind;
+  return note ? `${base}(${note})` : base;
 }
 
 // ---- 月一覧・詳細 ----
@@ -489,6 +558,8 @@ async function loadMonthDetail(month) {
   ]);
   currentData = data;
   const days = daysOf(month);
+  const closedSet = new Set(data.closedDates || []);
+  const dayNotes = data.dayNotes || {};
   const targetStaff = data.staffList && data.staffList.length ? data.staffList : staff.filter((s) => s.active);
   const cellMap = new Map(data.cells.map((c) => [c.staffId + '|' + c.date, c]));
   const isLockedPlan = data.status === 'confirmed' || data.status === 'aggregated';
@@ -496,15 +567,37 @@ async function loadMonthDetail(month) {
 
   let grid = '';
   if (data.cells.length) {
-    grid = `<div class="scroll"><table><tr><th class="name">職員</th>${days.map((d) => `<th>${Number(d.slice(8))}（${WD[new Date(d + 'T00:00:00Z').getUTCDay()]}）</th>`).join('')}</tr>` +
+    const noteRowHtml = `<tr class="note-row"><th class="name">備考</th>` + days.map((d) => {
+      const isClosed = closedSet.has(d);
+      const txt = [isClosed ? '休所' : '', dayNotes[d] || ''].filter(Boolean).join(' / ');
+      const attrs = isAggregated ? '' : `data-day-meta="${escHtml(d)}" style="cursor:pointer" title="クリックで休所日・備考を編集"`;
+      return `<td class="${isClosed ? 'closed-col' : ''}" ${attrs}>${escHtml(txt)}</td>`;
+    }).join('') + '</tr>';
+
+    grid = `<div class="scroll"><table><tr><th class="name">職員</th>${days.map((d) => {
+      const wd = WD[new Date(d + 'T00:00:00Z').getUTCDay()];
+      const isClosed = closedSet.has(d);
+      return `<th class="${isClosed ? 'closed-col' : ''}">${Number(d.slice(8))}（${wd}）${isClosed ? '<br><span class="badge">休所</span>' : ''}</th>`;
+    }).join('')}</tr>` +
+      noteRowHtml +
       targetStaff.map((s) => `<tr><td class="name">${escHtml(s.name)}</td>` + days.map((d) => {
+        const isClosed = closedSet.has(d);
         const c = cellMap.get(s.id + '|' + d);
-        if (!c) return '<td></td>';
-        const txt = escHtml(cellDisplayLabel(c, data.shiftTypes));
-        if (isLockedPlan) return `<td class="kind-${escHtml(c.kind)}" title="確定済みのため編集できません">${txt}</td>`;
-        return `<td class="kind-${escHtml(c.kind)}" data-cell="${escHtml(s.id)}|${escHtml(d)}" style="cursor:pointer" title="クリックで編集">${txt}</td>`;
+        const txt = c ? escHtml(cellDisplayLabel(c, data.shiftTypes, isClosed)) : (isClosed ? '休所' : (isLockedPlan ? '' : '+'));
+        const cls = c ? `kind-${escHtml(c.kind)}${isClosed && c.kind === 'off' ? ' closed-col' : ''}` : (isClosed ? 'kind-off closed-col' : 'muted');
+        if (isLockedPlan) return `<td class="${cls}" title="確定済みのため編集できません">${txt}</td>`;
+        return `<td class="${cls}" data-cell="${escHtml(s.id)}|${escHtml(d)}" style="cursor:pointer" title="クリックで編集">${txt}</td>`;
       }).join('') + '</tr>').join('') + '</table></div>';
   }
+
+  const dayChipsHtml = days.map((d) => {
+    const wd = WD[new Date(d + 'T00:00:00Z').getUTCDay()];
+    const isClosed = closedSet.has(d);
+    const note = dayNotes[d] || '';
+    const cls = `day-chip${isClosed ? ' closed' : ''}${note ? ' has-note' : ''}`;
+    const shortNote = note ? `:${note.slice(0, 5)}${note.length > 5 ? '…' : ''}` : '';
+    return `<button type="button" class="${cls}" ${isAggregated ? 'disabled' : `data-day-meta="${escHtml(d)}"`}>${Number(d.slice(8))}(${wd})${isClosed ? ' 休所' : ''}${escHtml(shortNote)}</button>`;
+  }).join('');
 
   const lastBatch = data.mailResults && data.mailResults.length ? data.mailResults[data.mailResults.length - 1] : null;
   let mailSummaryHtml = '';
@@ -517,8 +610,8 @@ async function loadMonthDetail(month) {
   }
 
   const filteredStatuses = onlyUnsubmitted ? statuses.filter((s) => !s.submitted) : statuses;
-  const reqTableHtml = '<table><tr><th>氏名</th><th>状況</th><th>最終提出日時</th><th>希望内容（3種区分）</th><th>備考</th></tr>' +
-    (filteredStatuses.map((s) => `<tr><td>${escHtml(s.name)}</td><td>${s.submitted ? '提出済み' : '未提出'}</td><td>${s.submittedAt ? escHtml(s.submittedAt.slice(0, 16).replace('T', ' ')) : '-'}</td><td class="left">${renderRequestDaysHtml(s.request)}</td><td class="left">${s.request && s.request.note ? escHtml(s.request.note) : '<span class="muted">なし</span>'}</td></tr>`).join('') || '<tr><td colspan="5">該当する職員はいません</td></tr>') +
+  const reqTableHtml = '<table><tr><th>氏名</th><th>状況</th><th>最終提出日時</th><th>希望内容（3種区分）</th><th>備考</th><th>操作</th></tr>' +
+    (filteredStatuses.map((s) => `<tr><td>${escHtml(s.name)}</td><td>${s.submitted ? '提出済み' : '未提出'}</td><td>${s.submittedAt ? escHtml(s.submittedAt.slice(0, 16).replace('T', ' ')) : '-'}</td><td class="left">${renderRequestDaysHtml(s.request)}</td><td class="left">${s.request && s.request.note ? escHtml(s.request.note) : '<span class="muted">なし</span>'}</td><td><button type="button" data-edit-req="${escHtml(s.staffId)}" ${isLockedPlan ? 'disabled' : ''}>希望を編集</button></td></tr>`).join('') || '<tr><td colspan="6">該当する職員はいません</td></tr>') +
     '</table>';
 
   const openStartInit = data.requestStartDate || (!isLockedPlan ? todayJstStr() : '');
@@ -531,6 +624,7 @@ async function loadMonthDetail(month) {
       <label>募集開始日 <input id="openStartDate" type="date" value="${escHtml(openStartInit)}"></label>
       <label>募集締切日 <input id="openDeadline" type="date" value="${escHtml(openDeadlineInit)}"></label>
       <button id="openBtn" ${isLockedPlan ? 'disabled' : ''}>募集開始（リンクを自動送信）</button>
+      <button id="reopenBtn" ${data.status !== 'editing' ? 'disabled' : ''} title="メールを送らず希望収集中へ戻します">希望収集へ戻す（メールなし）</button>
       <button class="primary" id="genBtn" ${isLockedPlan ? 'disabled' : ''}>叩き台を生成</button>
       <button class="primary" id="confirmBtn" ${isAggregated ? 'disabled' : ''}>確定する</button>
       <button id="unconfirmBtn" ${data.status !== 'confirmed' ? 'disabled' : ''}>確定を取り消す</button>
@@ -542,6 +636,12 @@ async function loadMonthDetail(month) {
     ${data.status === 'editing' ? '<div class="notice">※自動生成された表は<strong>叩き台（下書き）</strong>です。未達一覧と希望・備考を確認し、手直ししてから「確定する」を押してください。</div>' : ''}
     ${isLockedPlan ? '<p class="muted">※確定済み・集計済みの予定はロックされています（予定を差し替える場合は「確定を取り消す」を押してください）。</p>' : ''}
 
+    <h4>休所日・日ごとの備考（クリックで設定）</h4>
+    <div class="box">
+      <div class="day-chips" id="dayMetaChips">${dayChipsHtml}</div>
+      <p class="muted" style="margin:6px 0 0">※休所日にした日は全員「休み（休所）」になり、必要人数の判定から除外されます。備考は画面・Excel・PDFに表示されます。</p>
+    </div>
+
     <h4>希望の提出状況・内容（S-05）</h4>
     <div class="row"><label><input type="checkbox" id="filterUnsubmitted" ${onlyUnsubmitted ? 'checked' : ''}> 未提出の職員のみ表示</label></div>
     <div class="scroll">${reqTableHtml}</div>
@@ -549,7 +649,10 @@ async function loadMonthDetail(month) {
     <h4>未達一覧（3種別）</h4>
     <div id="unmetBox" class="unmet">${renderUnmetHtml(data.unmet)}</div>
 
-    <h4>体制表（${isLockedPlan ? '確定済み予定' : '叩き台・セルをクリックで編集'}）</h4>
+    <div class="row" style="margin-top:14px">
+      <h4 style="margin:0">体制表（${isLockedPlan ? '確定済み予定' : '叩き台・セルをクリックで編集'}）</h4>
+      ${!isLockedPlan ? '<button type="button" id="addHelpStaffBtn">＋ヘルプ職員を追加</button>' : ''}
+    </div>
     ${grid || '<p class="muted">まだ生成されていません</p>'}
 
     <h4>下書き集計プレビュー（確定前の目安）</h4>
@@ -560,7 +663,7 @@ async function loadMonthDetail(month) {
       <span class="legend-box" style="background:#fff"></span>予定どおり ／
       <span class="legend-box" style="outline:2px solid #d66;outline-offset:-2px"></span>予定と差異あり（赤枠）
     </p>
-    ${renderActualGrid(targetStaff, days, actuals, cellMap, isAggregated, data.shiftTypes)}
+    ${renderActualGrid(targetStaff, days, actuals, cellMap, isAggregated, data.shiftTypes, closedSet, dayNotes)}
 
     <h4>月次集計（実績ベース）</h4>
     ${renderSummary(targetStaff, summary)}
@@ -584,7 +687,18 @@ async function loadMonthDetail(month) {
   });
   $('jumpLeaveBtn').addEventListener('click', () => show('leave'));
   $('monthDetail').querySelectorAll('[data-export]').forEach((b) => b.addEventListener('click', () => downloadExport(b.dataset.export)));
-  if (!isAggregated) $('monthDetail').querySelectorAll('[data-actual]').forEach((td) => td.addEventListener('click', () => openActual(td.dataset.actual, actuals, cellMap)));
+  if (!isAggregated) {
+    $('monthDetail').querySelectorAll('[data-actual]').forEach((td) => td.addEventListener('click', () => openActual(td.dataset.actual, actuals, cellMap)));
+    $('monthDetail').querySelectorAll('[data-day-meta]').forEach((el) => el.addEventListener('click', () => openDayInfoDialog(el.dataset.dayMeta)));
+  }
+  if (!isLockedPlan) {
+    $('monthDetail').querySelectorAll('[data-edit-req]').forEach((b) => b.addEventListener('click', () => {
+      const row = statuses.find((x) => x.staffId === b.dataset.editReq);
+      if (row) openAdminRequestDialog(row);
+    }));
+    const helpBtn = $('addHelpStaffBtn');
+    if (helpBtn) helpBtn.addEventListener('click', () => openHelpStaffDialog());
+  }
   $('openBtn').addEventListener('click', async () => {
     try {
       const startDate = readDateInput($('openStartDate'), '募集開始日');
@@ -596,6 +710,13 @@ async function loadMonthDetail(month) {
       const r = await api('POST', `/api/months/${month}/open`, { startDate, deadline });
       const failMsg = r.failed && r.failed.length ? `\n送信失敗: ${r.failed.map((f) => f.name).join(', ')}` : '';
       alert(`リンクを送信しました（成功 ${r.recipients.length}名）${failMsg}`);
+      await refreshMonthView(month);
+    } catch (e) { alert('エラー: ' + e.message); }
+  });
+  $('reopenBtn').addEventListener('click', async () => {
+    if (!confirm('メールは送信せず、この月の状態を「希望収集中」に戻します。よろしいですか？')) return;
+    try {
+      await api('POST', `/api/months/${month}/reopen`, {});
       await refreshMonthView(month);
     } catch (e) { alert('エラー: ' + e.message); }
   });
@@ -640,16 +761,25 @@ $('confirmDialogOk').addEventListener('click', async () => {
   } catch (e) { alert('エラー: ' + e.message); }
 });
 
-function renderActualGrid(targetStaff, days, actuals, planMap, isAggregated, shiftTypes) {
+function renderActualGrid(targetStaff, days, actuals, planMap, isAggregated, shiftTypes, closedSet, dayNotes) {
   if (!actuals.length) return '<p class="muted">確定すると実績が予定のコピーで作られます</p>';
+  const cs = closedSet || new Set();
+  const dn = dayNotes || {};
   const aMap = new Map(actuals.map((a) => [a.staffId + '|' + a.date, a]));
-  return `<div class="scroll"><table><tr><th class="name">職員</th>${days.map((d) => `<th>${Number(d.slice(8))}</th>`).join('')}</tr>` +
+  const noteRowHtml = `<tr class="note-row"><th class="name">備考</th>` + days.map((d) => {
+    const isClosed = cs.has(d);
+    const txt = [isClosed ? '休所' : '', dn[d] || ''].filter(Boolean).join(' / ');
+    return `<td class="${isClosed ? 'closed-col' : ''}">${escHtml(txt)}</td>`;
+  }).join('') + '</tr>';
+  return `<div class="scroll"><table><tr><th class="name">職員</th>${days.map((d) => `<th class="${cs.has(d) ? 'closed-col' : ''}">${Number(d.slice(8))}</th>`).join('')}</tr>` +
+    noteRowHtml +
     targetStaff.map((s) => `<tr><td class="name">${escHtml(s.name)}</td>` + days.map((d) => {
+      const isClosed = cs.has(d);
       const a = aMap.get(s.id + '|' + d);
-      if (!a) return '<td></td>';
+      if (!a) return `<td class="${isClosed ? 'closed-col' : ''}">${isClosed ? '休所' : ''}</td>`;
       const p = planMap.get(s.id + '|' + d);
-      const diff = !p || p.kind !== a.kind || (p.start || '') !== (a.start || '') || (p.end || '') !== (a.end || '') || a.breakOverrideMinutes !== null || (p.leaveUnit || '') !== (a.leaveUnit || '') || (p.leaveHours ?? null) !== (a.leaveHours ?? null);
-      const txt = escHtml(cellDisplayLabel(a, shiftTypes));
+      const diff = !p || p.kind !== a.kind || (p.start || '') !== (a.start || '') || (p.end || '') !== (a.end || '') || a.breakOverrideMinutes !== null || (p.leaveUnit || '') !== (a.leaveUnit || '') || (p.leaveHours ?? null) !== (a.leaveHours ?? null) || (p.note || '') !== (a.note || '');
+      const txt = escHtml(cellDisplayLabel(a, shiftTypes, isClosed));
       if (isAggregated) return `<td class="kind-${escHtml(a.kind)}${diff ? ' diff' : ''}">${txt}</td>`;
       return `<td class="kind-${escHtml(a.kind)}${diff ? ' diff' : ''}" data-actual="${escHtml(s.id)}|${escHtml(d)}" style="cursor:pointer" title="クリックで実績を編集">${txt}</td>`;
     }).join('') + '</tr>').join('') + '</table></div>';
@@ -699,8 +829,26 @@ function openActual(key, actuals, planMap) {
   $('actualBreak').value = a.breakOverrideMinutes ?? '';
   $('actualLeaveUnit').value = a.leaveUnit || '';
   $('actualLeaveHours').value = a.leaveHours ?? '';
+  $('actualNote').value = a.note || '';
   $('actualDialog').showModal();
 }
+$('actualDialog').querySelectorAll('[data-actual-preset]').forEach((btn) => btn.addEventListener('click', () => {
+  const mode = btn.dataset.actualPreset;
+  if (mode === 'training') {
+    $('actualKind').value = 'work';
+    if (!$('actualStart').value) $('actualStart').value = '09:00';
+    if (!$('actualEnd').value) $('actualEnd').value = '17:00';
+    $('actualNote').value = '研修';
+  } else if (mode === 'compoff') {
+    $('actualKind').value = 'off';
+    $('actualNote').value = '振休';
+  } else if (mode === 'help') {
+    $('actualKind').value = 'work';
+    if (!$('actualStart').value) $('actualStart').value = '14:00';
+    if (!$('actualEnd').value) $('actualEnd').value = '18:30';
+    $('actualNote').value = 'ヘルプ';
+  }
+}));
 $('actualCancel').addEventListener('click', () => $('actualDialog').close());
 $('actualSave').addEventListener('click', async () => {
   const kind = $('actualKind').value;
@@ -712,6 +860,7 @@ $('actualSave').addEventListener('click', async () => {
     breakOverrideMinutes: $('actualBreak').value === '' ? null : Number($('actualBreak').value),
     leaveUnit: unit === '' ? null : unit,
     leaveHours: $('actualLeaveHours').value === '' ? null : Number($('actualLeaveHours').value),
+    note: $('actualNote').value.trim() || null,
   };
   if (kind === 'leave' && !unit) body.leaveUnit = 'full';
   try {
@@ -721,7 +870,125 @@ $('actualSave').addEventListener('click', async () => {
   } catch (e) { alert('エラー: ' + e.message); }
 });
 
-// ---- セル編集（即時更新対応） ----
+// ---- 休所日・日ごとの備考ダイアログ ----
+let editingDayInfoDate = null;
+function openDayInfoDialog(dateStr) {
+  if (!currentData || currentData.status === 'aggregated') return;
+  editingDayInfoDate = dateStr;
+  const closedSet = new Set(currentData.closedDates || []);
+  const dayNotes = currentData.dayNotes || {};
+  const isLocked = currentData.status === 'confirmed' || currentData.status === 'aggregated';
+  $('dayInfoTitle').textContent = `${dateStr} の休所日・備考`;
+  $('dayInfoClosed').checked = closedSet.has(dateStr);
+  $('dayInfoClosed').disabled = isLocked;
+  $('dayInfoNote').value = dayNotes[dateStr] || '';
+  $('dayInfoDialog').showModal();
+}
+$('dayInfoCancel').addEventListener('click', () => $('dayInfoDialog').close());
+$('dayInfoSave').addEventListener('click', async () => {
+  if (!editingDayInfoDate) return;
+  try {
+    const isLocked = currentData.status === 'confirmed' || currentData.status === 'aggregated';
+    const body = { dayDate: editingDayInfoDate, note: $('dayInfoNote').value };
+    if (!isLocked) body.isClosed = $('dayInfoClosed').checked;
+    await api('PUT', `/api/months/${currentMonth}/meta`, body);
+    $('dayInfoDialog').close();
+    await loadMonthDetail(currentMonth);
+  } catch (e) { alert('エラー: ' + e.message); }
+});
+
+// ---- 管理者による希望直接編集 ----
+let editingReqStaffId = null;
+function openAdminRequestDialog(statusRow) {
+  editingReqStaffId = statusRow.staffId;
+  $('adminReqTitle').textContent = `${statusRow.name} さんの希望編集（${currentMonth}）`;
+  const days = daysOf(currentMonth);
+  const closedSet = new Set(currentData.closedDates || []);
+  const dayNotes = currentData.dayNotes || {};
+  const req = statusRow.request;
+  $('adminReqDays').innerHTML = days.map((date) => {
+    const day = Number(date.slice(8));
+    const wd = WD[new Date(date + 'T00:00:00Z').getUTCDay()];
+    const noteTxt = dayNotes[date] ? ` <span class="muted">(${escHtml(dayNotes[date])})</span>` : '';
+    if (closedSet.has(date)) {
+      return `<div class="row" style="margin-bottom:4px;background:#faf2f2;padding:3px 6px"><span>${day}日(${wd})</span><span class="badge">休所日</span>${noteTxt}</div>`;
+    }
+    const cur = req && req.days ? req.days[day] : null;
+    return `<div class="row" style="margin-bottom:4px">
+      <span style="min-width:64px">${day}日(${wd})</span>
+      <select data-admin-req-day="${day}">
+        <option value="">指定なし</option>
+        <option value="off" ${cur && cur.kind === 'off' ? 'selected' : ''}>休み希望</option>
+        <option value="leave" ${cur && cur.kind === 'leave' ? 'selected' : ''}>有給希望</option>
+        <option value="available" ${cur && cur.kind === 'available' ? 'selected' : ''}>出勤可</option>
+      </select>
+      <span data-admin-req-times="${day}" style="display:${cur && cur.kind === 'available' ? '' : 'none'}">
+        <input type="time" data-admin-req-start="${day}" value="${escHtml(cur && cur.start ? cur.start : '09:00')}">〜<input type="time" data-admin-req-end="${day}" value="${escHtml(cur && cur.end ? cur.end : '18:00')}">
+      </span>${noteTxt}
+    </div>`;
+  }).join('');
+  $('adminReqDays').querySelectorAll('select[data-admin-req-day]').forEach((sel) => sel.addEventListener('change', () => {
+    $('adminReqDays').querySelector(`[data-admin-req-times="${sel.dataset.adminReqDay}"]`).style.display = sel.value === 'available' ? '' : 'none';
+  }));
+  $('adminReqNote').value = req && req.note ? req.note : '';
+  $('adminRequestDialog').showModal();
+}
+$('adminReqCancel').addEventListener('click', () => $('adminRequestDialog').close());
+$('adminReqSave').addEventListener('click', async () => {
+  const days = {};
+  $('adminReqDays').querySelectorAll('select[data-admin-req-day]').forEach((sel) => {
+    if (!sel.value) return;
+    const d = sel.dataset.adminReqDay;
+    if (sel.value === 'available') {
+      days[d] = {
+        kind: 'available',
+        start: $('adminReqDays').querySelector(`[data-admin-req-start="${d}"]`).value || '09:00',
+        end: $('adminReqDays').querySelector(`[data-admin-req-end="${d}"]`).value || '18:00',
+      };
+    } else {
+      days[d] = { kind: sel.value };
+    }
+  });
+  try {
+    await api('PUT', `/api/months/${currentMonth}/requests/${editingReqStaffId}`, { days, note: $('adminReqNote').value });
+    $('adminRequestDialog').close();
+    await loadMonthDetail(currentMonth);
+  } catch (e) { alert('エラー: ' + e.message); }
+});
+
+// ---- ヘルプ職員の簡易追加 ----
+function openHelpStaffDialog() {
+  $('helpStName').value = '';
+  $('helpStEmail').value = '';
+  $('helpStaffDialog').showModal();
+}
+$('helpStaffCancel').addEventListener('click', () => $('helpStaffDialog').close());
+$('helpStaffSave').addEventListener('click', async () => {
+  const name = $('helpStName').value.trim();
+  if (!name) { alert('氏名を入力してください'); return; }
+  const weekdayHours = { 0: null, 1: null, 2: null, 3: null, 4: null, 5: null, 6: null };
+  try {
+    await api('POST', '/api/staff', {
+      name,
+      email: $('helpStEmail').value.trim(),
+      publicHolidayTarget: 0,
+      weeklyWorkDaysTarget: null,
+      prescribedHoursPerDay: 8,
+      weekdayHours,
+    });
+    $('helpStaffDialog').close();
+    await loadMonthDetail(currentMonth);
+  } catch (e) { alert('エラー: ' + e.message); }
+});
+
+// ---- セル編集（即時更新・日別例外対応） ----
+const COMMON_TIME_PRESETS = [
+  ['08:30', '17:30'],
+  ['09:00', '18:00'],
+  ['09:00', '13:00'],
+  ['13:00', '18:30'],
+  ['14:00', '18:30'],
+];
 let editingCell = null;
 function syncCellDialogVisibility() {
   const kind = $('cellKind').value;
@@ -737,21 +1004,53 @@ $('cellShiftType').addEventListener('change', () => {
   const st = (currentData.shiftTypes || []).find((t) => t.id === sid);
   if (st) { $('cellStart').value = st.start; $('cellEnd').value = st.end; }
 });
+$('cellDialog').querySelectorAll('[data-cell-preset]').forEach((btn) => btn.addEventListener('click', () => {
+  const mode = btn.dataset.cellPreset;
+  if (mode === 'training') {
+    $('cellKind').value = 'work';
+    if (!$('cellStart').value) $('cellStart').value = '09:00';
+    if (!$('cellEnd').value) $('cellEnd').value = '17:00';
+    $('cellNote').value = '研修';
+  } else if (mode === 'compoff') {
+    $('cellKind').value = 'off';
+    $('cellNote').value = '振休';
+  } else if (mode === 'help') {
+    $('cellKind').value = 'work';
+    if (!$('cellStart').value) $('cellStart').value = '14:00';
+    if (!$('cellEnd').value) $('cellEnd').value = '18:30';
+    $('cellNote').value = 'ヘルプ';
+  } else if (mode === 'pub') {
+    $('cellKind').value = 'publicHoliday';
+    $('cellNote').value = '';
+  }
+  syncCellDialogVisibility();
+}));
 
 function openCell(key) {
   const [staffId, date] = key.split('|');
-  const c = currentData.cells.find((x) => x.staffId === staffId && x.date === date);
-  if (!c) return;
+  const existing = currentData.cells.find((x) => x.staffId === staffId && x.date === date);
+  const c = existing || { staffId, date, kind: 'off', start: null, end: null, shiftTypeId: null };
   editingCell = { staffId, date };
-  $('cellTitle').textContent = `${date} の編集`;
-  $('cellKind').value = c.kind;
-  $('cellStart').value = c.start || '';
-  $('cellEnd').value = c.end || '';
+  const staffName = ((currentData.staffList || []).find((s) => s.id === staffId) || {}).name || '';
+  $('cellTitle').textContent = `${date} ${staffName ? staffName + ' ' : ''}の編集`;
+  $('cellKind').value = existing ? c.kind : 'work';
+  $('cellStart').value = c.start || (existing ? '' : '14:00');
+  $('cellEnd').value = c.end || (existing ? '' : '18:30');
   $('cellLeaveUnit').value = c.leaveUnit || 'full';
   $('cellLeaveHours').value = c.leaveHours ?? '';
+  $('cellNote').value = c.note || '';
   $('cellShiftType').innerHTML = '<option value="">（時刻を直接指定）</option>' +
     (currentData.shiftTypes || []).map((t) => `<option value="${escHtml(t.id)}">${escHtml(t.name)}（${escHtml(t.start)}-${escHtml(t.end)}）</option>`).join('');
   $('cellShiftType').value = c.shiftTypeId || '';
+  $('cellTimePresets').innerHTML = '<span class="muted">よく使う時間：</span>' +
+    COMMON_TIME_PRESETS.map(([st, en]) => `<button type="button" data-ct="${st}-${en}">${st}-${en}</button>`).join('');
+  $('cellTimePresets').querySelectorAll('[data-ct]').forEach((b) => b.addEventListener('click', () => {
+    const [st, en] = b.dataset.ct.split('-');
+    $('cellKind').value = 'work';
+    $('cellStart').value = st;
+    $('cellEnd').value = en;
+    syncCellDialogVisibility();
+  }));
   syncCellDialogVisibility();
   $('cellDialog').showModal();
 }
@@ -761,20 +1060,23 @@ $('cellSave').addEventListener('click', async () => {
   const shiftTypeId = kind === 'work' ? ($('cellShiftType').value || null) : null;
   const leaveUnit = kind === 'leave' ? $('cellLeaveUnit').value : null;
   const leaveHours = kind === 'leave' && leaveUnit === 'hours' && $('cellLeaveHours').value ? Number($('cellLeaveHours').value) : null;
+  const note = $('cellNote').value.trim() || null;
   const body = kind === 'work'
-    ? { kind, start: $('cellStart').value || null, end: $('cellEnd').value || null, shiftTypeId, leaveUnit: null, leaveHours: null }
-    : { kind, start: null, end: null, shiftTypeId: null, leaveUnit, leaveHours };
+    ? { kind, start: $('cellStart').value || null, end: $('cellEnd').value || null, shiftTypeId, leaveUnit: null, leaveHours: null, note }
+    : { kind, start: null, end: null, shiftTypeId: null, leaveUnit, leaveHours, note };
   try {
     const r = await api('PUT', `/api/months/${currentMonth}/cells/${editingCell.staffId}/${editingCell.date}`, body);
     // 再読み込みなしに該当セル・未達一覧・集計プレビューを即時更新（FR-04-1）
     const idx = currentData.cells.findIndex((x) => x.staffId === editingCell.staffId && x.date === editingCell.date);
     if (idx >= 0) currentData.cells[idx] = r.cell;
+    else currentData.cells.push(r.cell);
     currentData.unmet = r.unmet;
     currentData.draftSummary = r.draftSummary;
+    const isClosed = (currentData.closedDates || []).includes(editingCell.date);
     const td = $('monthDetail').querySelector(`[data-cell="${editingCell.staffId}|${editingCell.date}"]`);
     if (td) {
-      td.className = `kind-${r.cell.kind}`;
-      td.textContent = cellDisplayLabel(r.cell, currentData.shiftTypes);
+      td.className = `kind-${r.cell.kind}${isClosed && r.cell.kind === 'off' ? ' closed-col' : ''}`;
+      td.textContent = cellDisplayLabel(r.cell, currentData.shiftTypes, isClosed);
     }
     $('unmetBox').innerHTML = renderUnmetHtml(r.unmet);
     const staffForPreview = currentData.staffList || [];
@@ -799,6 +1101,7 @@ async function openStaffDialog(staffObj) {
   $('dlgStName').value = staffObj ? staffObj.name : '';
   $('dlgStEmail').value = staffObj ? staffObj.email : '';
   $('dlgStTarget').value = staffObj ? staffObj.publicHolidayTarget : 8;
+  $('dlgStWeeklyDays').value = staffObj && staffObj.weeklyWorkDaysTarget ? staffObj.weeklyWorkDaysTarget : '';
   $('dlgStHours').value = staffObj ? staffObj.prescribedHoursPerDay : 8;
 
   const useGroups = Boolean(cfg.settings.useGroups && cfg.settings.groups && cfg.settings.groups.length);
@@ -814,7 +1117,15 @@ async function openStaffDialog(staffObj) {
     const opts = '<option value="">休み</option>' +
       (cfg.shiftTypes || []).map((t) => `<option value="${escHtml(t.id)}">${escHtml(t.name)}（${escHtml(t.start)}-${escHtml(t.end)}）</option>`).join('');
     const cur = (staffObj && staffObj.weekdayShiftTypeIds) || {};
-    $('dlgStPatternWrap').innerHTML = '<h4>曜日別シフト種別（方式B）</h4><table><tr><th>曜日</th><th>シフト種別</th></tr>' +
+    $('dlgStPatternWrap').innerHTML = `<h4>曜日別シフト種別（方式B）</h4>
+      <div class="box preset-row">
+        <span class="muted">一括設定：</span>
+        <select id="stBulkShiftType">${opts}</select>
+        <button type="button" id="stApplyWeekdaysBtn">平日(月〜金)に適用</button>
+        <button type="button" id="stApplyMonSatBtn">月〜土に適用</button>
+        <button type="button" id="stClearAllBtn">全曜日休み</button>
+      </div>
+      <table><tr><th>曜日</th><th>シフト種別</th></tr>` +
       WD.map((w, wd) => {
         const val = cur[wd] !== undefined ? (cur[wd] || '') : (staffObj ? (staffObj.defaultShiftTypeId || '') : (wd >= 1 && wd <= 5 && cfg.shiftTypes[0] ? cfg.shiftTypes[0].id : ''));
         return `<tr><td>${w}</td><td><select data-st-wd="${wd}">${opts}</select></td></tr>`;
@@ -823,6 +1134,12 @@ async function openStaffDialog(staffObj) {
       const val = cur[wd] !== undefined ? (cur[wd] || '') : (staffObj ? (staffObj.defaultShiftTypeId || '') : (wd >= 1 && wd <= 5 && cfg.shiftTypes[0] ? cfg.shiftTypes[0].id : ''));
       $('dlgStPatternWrap').querySelector(`[data-st-wd="${wd}"]`).value = val;
     });
+    const applyStBulk = (wds, val) => {
+      for (const wd of wds) $('dlgStPatternWrap').querySelector(`[data-st-wd="${wd}"]`).value = val;
+    };
+    $('stApplyWeekdaysBtn').addEventListener('click', () => applyStBulk([1, 2, 3, 4, 5], $('stBulkShiftType').value));
+    $('stApplyMonSatBtn').addEventListener('click', () => applyStBulk([1, 2, 3, 4, 5, 6], $('stBulkShiftType').value));
+    $('stClearAllBtn').addEventListener('click', () => applyStBulk([0, 1, 2, 3, 4, 5, 6], ''));
   } else {
     const cur = (staffObj && staffObj.weekdayHours) || {
       0: null,
@@ -830,11 +1147,68 @@ async function openStaffDialog(staffObj) {
       3: { start: '09:00', end: '18:00' }, 4: { start: '09:00', end: '18:00' },
       5: { start: '09:00', end: '18:00' }, 6: null,
     };
-    $('dlgStPatternWrap').innerHTML = '<h4>曜日別の基本勤務時間（方式A）</h4><table><tr><th>曜日</th><th>勤務</th><th>開始</th><th>終了</th></tr>' +
+    const slotPresets = (cfg.settings.timeSlots || []).map((t) => [t.label + ' ' + t.start + '-' + t.end, t.start, t.end]);
+    const presetBtns = [
+      ...COMMON_TIME_PRESETS.map(([st, en]) => [`${st}-${en}`, st, en]),
+      ...slotPresets.filter(([, st, en]) => !COMMON_TIME_PRESETS.some(([a, b]) => a === st && b === en)),
+    ].map(([label, st, en]) => `<button type="button" data-wh-preset="${escHtml(st)}-${escHtml(en)}">${escHtml(label)}</button>`).join('');
+
+    $('dlgStPatternWrap').innerHTML = `<h4>曜日別の基本勤務時間（方式A）</h4>
+      <div class="box">
+        <div class="preset-row"><span class="muted">よく使うパターン：</span>${presetBtns}</div>
+        <div class="preset-row">
+          <label>開始 <input type="time" id="whBulkStart" value="09:00"></label>
+          <label>終了 <input type="time" id="whBulkEnd" value="18:00"></label>
+          <button type="button" id="whApplyWeekdaysBtn">平日(月〜金)に適用</button>
+          <button type="button" id="whApplyMonSatBtn">月〜土に適用</button>
+          <button type="button" id="whApplyCheckedBtn">チェック曜日に時刻適用</button>
+          <button type="button" id="whClearAllBtn">全曜日クリア</button>
+        </div>
+      </div>
+      <table><tr><th>曜日</th><th>勤務</th><th>開始</th><th>終了</th></tr>` +
       WD.map((w, wd) => {
         const h = cur[wd];
         return `<tr><td>${w}</td><td><input type="checkbox" data-wh-on="${wd}" ${h ? 'checked' : ''}></td><td><input type="time" data-wh-start="${wd}" value="${escHtml(h ? h.start : '09:00')}"></td><td><input type="time" data-wh-end="${wd}" value="${escHtml(h ? h.end : '18:00')}"></td></tr>`;
       }).join('') + '</table>';
+
+    const applyRange = (wds) => {
+      const st = $('whBulkStart').value || '09:00';
+      const en = $('whBulkEnd').value || '18:00';
+      for (let wd = 0; wd < 7; wd++) {
+        const onEl = $('dlgStPatternWrap').querySelector(`[data-wh-on="${wd}"]`);
+        if (wds.includes(wd)) {
+          onEl.checked = true;
+          $('dlgStPatternWrap').querySelector(`[data-wh-start="${wd}"]`).value = st;
+          $('dlgStPatternWrap').querySelector(`[data-wh-end="${wd}"]`).value = en;
+        } else {
+          onEl.checked = false;
+        }
+      }
+    };
+    $('dlgStPatternWrap').querySelectorAll('[data-wh-preset]').forEach((b) => b.addEventListener('click', () => {
+      const [st, en] = b.dataset.whPreset.split('-');
+      $('whBulkStart').value = st;
+      $('whBulkEnd').value = en;
+      for (let wd = 0; wd < 7; wd++) {
+        if ($('dlgStPatternWrap').querySelector(`[data-wh-on="${wd}"]`).checked) {
+          $('dlgStPatternWrap').querySelector(`[data-wh-start="${wd}"]`).value = st;
+          $('dlgStPatternWrap').querySelector(`[data-wh-end="${wd}"]`).value = en;
+        }
+      }
+    }));
+    $('whApplyWeekdaysBtn').addEventListener('click', () => applyRange([1, 2, 3, 4, 5]));
+    $('whApplyMonSatBtn').addEventListener('click', () => applyRange([1, 2, 3, 4, 5, 6]));
+    $('whApplyCheckedBtn').addEventListener('click', () => {
+      const st = $('whBulkStart').value || '09:00';
+      const en = $('whBulkEnd').value || '18:00';
+      for (let wd = 0; wd < 7; wd++) {
+        if ($('dlgStPatternWrap').querySelector(`[data-wh-on="${wd}"]`).checked) {
+          $('dlgStPatternWrap').querySelector(`[data-wh-start="${wd}"]`).value = st;
+          $('dlgStPatternWrap').querySelector(`[data-wh-end="${wd}"]`).value = en;
+        }
+      }
+    });
+    $('whClearAllBtn').addEventListener('click', () => applyRange([]));
   }
   $('staffDialog').showModal();
 }
@@ -843,10 +1217,12 @@ $('openNewStaffBtn').addEventListener('click', () => openStaffDialog(null));
 $('staffDlgCancel').addEventListener('click', () => $('staffDialog').close());
 $('staffDlgSave').addEventListener('click', async () => {
   const cfg = await ensureSettingsCache();
+  const weeklyRaw = $('dlgStWeeklyDays').value.trim();
   const payload = {
     name: $('dlgStName').value.trim(),
     email: $('dlgStEmail').value.trim(),
     publicHolidayTarget: Number($('dlgStTarget').value),
+    weeklyWorkDaysTarget: weeklyRaw === '' ? null : Number(weeklyRaw),
     prescribedHoursPerDay: Number($('dlgStHours').value),
   };
   if (cfg.settings.useGroups) payload.groupId = $('dlgStGroup').value || null;
@@ -906,12 +1282,13 @@ async function loadStaff() {
   const useGroups = Boolean(cfg.settings.useGroups && cfg.settings.groups && cfg.settings.groups.length);
   const groupName = (gid) => ((cfg.settings.groups || []).find((g) => g.id === gid) || {}).name || '-';
   const fmtDt = (iso) => (iso ? iso.slice(0, 16).replace('T', ' ') : '-');
-  $('staffTable').innerHTML = '<tr><th>氏名</th><th>メール</th>' + (useGroups ? '<th>グループ</th>' : '') + '<th>公休目標</th><th>所定/日</th><th>状態・リンク履歴</th><th>専用リンク</th><th>操作</th></tr>' +
+  $('staffTable').innerHTML = '<tr><th>氏名</th><th>メール</th>' + (useGroups ? '<th>グループ</th>' : '') + '<th>公休目標</th><th>週目安</th><th>所定/日</th><th>状態・リンク履歴</th><th>専用リンク</th><th>操作</th></tr>' +
     staff.map((s) => `<tr>
       <td>${escHtml(s.name)}</td>
       <td>${escHtml(s.email)}</td>
       ${useGroups ? `<td>${escHtml(groupName(s.groupId))}</td>` : ''}
       <td>${s.publicHolidayTarget}日</td>
+      <td>${s.weeklyWorkDaysTarget ? `週${s.weeklyWorkDaysTarget}日` : '-'}</td>
       <td>${s.prescribedHoursPerDay}h</td>
       <td class="left">${s.active ? '在職' : '退職'} / リンク${s.linkEnabled ? '有効' : '無効'}<br><span class="muted">発行:${escHtml(fmtDt(s.linkIssuedAt))} 無効化:${escHtml(fmtDt(s.linkDisabledAt))}</span></td>
       <td><code>/staff.html?t=${escHtml(s.linkToken)}</code></td>

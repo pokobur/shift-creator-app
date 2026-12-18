@@ -50,23 +50,37 @@ function shortTime(t: string | null): string {
 }
 
 function cellLines(
-  cell: { kind: string; start: string | null; end: string | null; shiftTypeId?: string | null; leaveUnit?: string; leaveHours?: number } | undefined,
+  cell:
+    | {
+        kind: string;
+        start: string | null;
+        end: string | null;
+        shiftTypeId?: string | null;
+        leaveUnit?: string;
+        leaveHours?: number;
+        note?: string | null;
+      }
+    | undefined,
   shiftMap: Map<string, ShiftType>,
+  isClosed = false,
 ): { text: string; bg: string } {
-  if (!cell) return { text: '', bg: '#ffffff' };
+  if (!cell) return isClosed ? { text: '休所', bg: '#f5ebeb' } : { text: '', bg: '#ffffff' };
+  const note = cell.note ? cell.note.trim() : '';
   if (cell.kind === 'work') {
     const st = cell.shiftTypeId ? shiftMap.get(cell.shiftTypeId) : undefined;
     const tm = `${shortTime(cell.start)}-${shortTime(cell.end)}`;
-    const text = st ? `${st.name}\n${tm}` : `${shortTime(cell.start)}\n${shortTime(cell.end)}`;
+    const head = note && st ? `${note}/${st.name}` : note || (st ? st.name : '');
+    const text = head ? `${head}\n${tm}` : `${shortTime(cell.start)}\n${shortTime(cell.end)}`;
     return { text, bg: '#ffffff' };
   }
-  if (cell.kind === 'publicHoliday') return { text: '公休', bg: '#e8f0e8' };
+  if (cell.kind === 'publicHoliday') return { text: note ? `公休\n${note}` : '公休', bg: '#e8f0e8' };
   if (cell.kind === 'leave') {
     const suf = cell.leaveUnit === 'half' ? '半' : cell.leaveUnit === 'hours' ? `${cell.leaveHours ?? 0}h` : '';
-    return { text: suf ? `有給\n${suf}` : '有給', bg: '#fdeeda' };
+    const extra = suf || note;
+    return { text: extra ? `有給\n${extra}` : '有給', bg: '#fdeeda' };
   }
-  if (cell.kind === 'absent') return { text: '欠勤', bg: '#f9dede' };
-  return { text: '休', bg: '#eeeeee' };
+  if (cell.kind === 'absent') return { text: note ? `欠勤\n${note}` : '欠勤', bg: '#f9dede' };
+  return { text: note || (isClosed ? '休所' : '休'), bg: isClosed ? '#f5ebeb' : '#eeeeee' };
 }
 
 export interface SchedulePdfInput {
@@ -78,6 +92,8 @@ export interface SchedulePdfInput {
   actuals: ActualCell[];
   dailyHeadcount: Record<string, number>;
   shiftTypes: ShiftType[];
+  closedDates?: string[];
+  dayNotes?: Record<string, string>;
 }
 
 /** 体制表PDF（A4横向き、1か月を1ページ幅に収める） */
@@ -89,6 +105,8 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
   doc.font('jp');
 
   const dates = monthDates(input.month);
+  const closedSet = new Set(input.closedDates ?? []);
+  const dayNotes = input.dayNotes ?? {};
   const shiftMap = new Map(input.shiftTypes.map((t) => [t.id, t]));
   const gridMap = new Map<string, ScheduleCell | ActualCell>();
   if (input.useActuals) {
@@ -102,6 +120,7 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
   const nameW = 76;
   const dayW = (pageWidth - nameW) / dates.length;
   const headerH = 24;
+  const noteH = 22;
   const rowH = 22;
   const titleLabel = input.useActuals ? '実績表' : '体制表（予定）';
   const facilityPrefix = input.facilityName ? `${input.facilityName} / ` : '';
@@ -118,7 +137,8 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
     dates.forEach((d, idx) => {
       const x = 24 + nameW + idx * dayW;
       const wd = weekdayOf(d);
-      const bg = wd === 0 ? '#fbeaea' : wd === 6 ? '#eaf1fb' : '#eef4ee';
+      const isClosed = closedSet.has(d);
+      const bg = isClosed ? '#f3e2e2' : wd === 0 ? '#fbeaea' : wd === 6 ? '#eaf1fb' : '#eef4ee';
       doc.rect(x, y, dayW, headerH).fillAndStroke(bg, '#888888');
       doc.fillColor('#222222').fontSize(7).text(`${Number(d.slice(8))}\n${WD[wd]}`, x + 1, y + 3, {
         width: dayW - 2,
@@ -126,7 +146,25 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
         lineGap: 0,
       });
     });
-    return y + headerH;
+
+    const ny = y + headerH;
+    doc.rect(24, ny, nameW, noteH).fillAndStroke('#f8f8f5', '#888888');
+    doc.fillColor('#444444').fontSize(7).text('備考', 26, ny + 6, { width: nameW - 4, align: 'center' });
+    dates.forEach((d, idx) => {
+      const x = 24 + nameW + idx * dayW;
+      const isClosed = closedSet.has(d);
+      const noteText = [isClosed ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join('\n');
+      doc.rect(x, ny, dayW, noteH).fillAndStroke(isClosed ? '#f9efef' : '#fafaf7', '#888888');
+      if (noteText) {
+        doc.fillColor('#333333').fontSize(5).text(noteText, x + 0.5, ny + 2, {
+          width: dayW - 1,
+          height: noteH - 3,
+          align: 'center',
+          lineGap: 0,
+        });
+      }
+    });
+    return ny + noteH;
   };
 
   let y = drawTitleAndHeader();
@@ -146,7 +184,7 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
     dates.forEach((d, idx) => {
       const x = 24 + nameW + idx * dayW;
       const c = gridMap.get(`${st.id}|${d}`);
-      const info = cellLines(c, shiftMap);
+      const info = cellLines(c, shiftMap, closedSet.has(d));
       doc.rect(x, y, dayW, rowH).fillAndStroke(info.bg, '#aaaaaa');
       if (info.text) {
         doc.fillColor('#222222').fontSize(5.5).text(info.text, x + 0.5, y + 3, {

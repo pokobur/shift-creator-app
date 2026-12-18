@@ -236,8 +236,20 @@ export const api = onRequest(
           res.status(200).json(await service.openMonth(uid, month, body, apiBaseUrl));
           return;
         }
-        if (action === 'requests' && method === 'GET') {
+        if (action === 'reopen' && method === 'POST') {
+          res.status(200).json(await service.reopenMonth(uid, month, body));
+          return;
+        }
+        if (action === 'meta' && method === 'PUT') {
+          res.status(200).json(await service.updateMonthMeta(uid, month, body));
+          return;
+        }
+        if (action === 'requests' && !seg[4] && method === 'GET') {
           res.status(200).json(await service.getMonthRequests(uid, month));
+          return;
+        }
+        if (action === 'requests' && seg[4] && method === 'PUT') {
+          res.status(200).json(await service.updateStaffRequestByAdmin(uid, month, seg[4], body));
           return;
         }
         if (action === 'generate' && method === 'POST') {

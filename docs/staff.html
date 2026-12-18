@@ -195,9 +195,15 @@ async function loadMonth() {
     $('readonlyRequestSection').style.display = 'none';
     $('scheduleSection').style.display = 'none';
     $('deadlineInfo').textContent = `募集期間: ${data.requestStartDate || '未設定'} 〜 締切: ${data.deadline || '未設定'}。締切まで何度でも直せます。指定のない日は「施設の基準どおりで可」として扱われます。`;
+    const closedSet = new Set(data.closedDates || []);
+    const dayNotes = data.dayNotes || {};
     $('days').innerHTML = dates.map((date) => {
       const day = Number(date.slice(8));
       const wd = WD[new Date(date + 'T00:00:00Z').getUTCDay()];
+      const noteHtml = dayNotes[date] ? `<span class="muted" style="margin-left:6px">（${escHtml(dayNotes[date])}）</span>` : '';
+      if (closedSet.has(date)) {
+        return `<div class="day" style="background:#faf2f2"><span class="d">${day}日（${wd}）</span><span class="badge badge-off">休所日</span>${noteHtml}</div>`;
+      }
       const cur = req && req.days ? req.days[day] : null;
       return `<div class="day"><span class="d">${day}日（${wd}）</span>
         <select data-day="${day}">
@@ -208,7 +214,7 @@ async function loadMonth() {
         </select>
         <span class="times" data-times="${day}" style="display:${cur && cur.kind === 'available' ? '' : 'none'}">
           <input type="time" data-start="${day}" value="${escHtml(cur && cur.start ? cur.start : '09:00')}">〜<input type="time" data-end="${day}" value="${escHtml(cur && cur.end ? cur.end : '18:00')}">
-        </span></div>`;
+        </span>${noteHtml}</div>`;
     }).join('');
     $('days').querySelectorAll('select[data-day]').forEach((sel) => sel.addEventListener('change', () => {
       const span = $('days').querySelector(`[data-times="${sel.dataset.day}"]`);

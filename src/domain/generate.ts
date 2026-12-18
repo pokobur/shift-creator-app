@@ -7,6 +7,7 @@
 // 生成は叩き台まで。未達（必要人数 / 公休 / 連勤）は一覧で返す（FR-03-6）
 
 import type {
+  DateStr,
   FacilitySettings,
   ScheduleCell,
   ShiftType,
@@ -22,6 +23,7 @@ export interface GenerateInput {
   requests: StaffRequest[];
   settings: FacilitySettings;
   shiftTypes: ShiftType[];
+  closedDates?: DateStr[];
 }
 
 /** 勤務時間帯がスロットと一部でも重なれば true（境界接触のみは false） */
@@ -31,12 +33,17 @@ function overlapsSlot(start: string, end: string, slot: { start: string; end: st
 
 export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; unmet: UnmetItem[] } {
   const dates = monthDates(input.month);
+  const closedSet = new Set(input.closedDates ?? []);
   const active = input.staff.filter((s) => s.active);
   const reqByStaff = new Map(input.requests.map((r) => [r.staffId, r]));
   const cells = new Map<string, ScheduleCell>();
   const key = (staffId: string, date: string) => `${staffId}|${date}`;
+  const explicitAvailable = new Set<string>();
 
   const baseCell = (st: Staff, date: string): ScheduleCell => {
+    if (closedSet.has(date)) {
+      return { staffId: st.id, date, kind: 'off', start: null, end: null, shiftTypeId: null };
+    }
     const wd = weekdayOf(date);
     if (input.settings.patternMode === 'shiftTypes') {
       const sid = st.weekdayShiftTypeIds ? st.weekdayShiftTypeIds[wd] : st.defaultShiftTypeId;
@@ -50,15 +57,16 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
     return { staffId: st.id, date, kind: 'work', start: h.start, end: h.end, shiftTypeId: null };
   };
 
-  // 1) 土台: 勤務パターンの基準で全日を埋める
+  // 1) 土台: 勤務パターンの基準で全日を埋める（休所日は全員休み）
   for (const st of active) for (const date of dates) cells.set(key(st.id, date), baseCell(st, date));
 
-  // 2) 希望の反映
+  // 2) 希望の反映（休所日は全員休みのまま維持）
   for (const st of active) {
     const req = reqByStaff.get(st.id);
     if (!req) continue;
     for (const [dayStr, d] of Object.entries(req.days)) {
       const date = `${input.month}-${dayStr.padStart(2, '0')}`;
+      if (closedSet.has(date)) continue;
       const cell = cells.get(key(st.id, date));
       if (!cell) continue;
       if (d.kind === 'leave') {
@@ -73,6 +81,7 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
         cell.start = d.start;
         cell.end = d.end;
         cell.shiftTypeId = null;
+        explicitAvailable.add(key(st.id, date));
       }
     }
   }
@@ -83,8 +92,9 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
   const useGroups = Boolean(input.settings.useGroups && input.settings.groups && input.settings.groups.length > 0);
   const staffById = new Map(active.map((s) => [s.id, s]));
 
-  /** 指定日に指定職員を勤務から外すと必要人数を割るか（すでに未達ならそれ以上減らさないよう true） */
+  /** 指定日に指定職員を勤務から外すと必要人数を割るか（休所日は対象外） */
   const wouldBreakStaffing = (date: string, staffId: string): boolean => {
+    if (closedSet.has(date)) return false;
     const targetCell = cells.get(key(staffId, date));
     if (!targetCell || targetCell.kind !== 'work' || !targetCell.start || !targetCell.end) return false;
     const wd = weekdayOf(date);
@@ -119,25 +129,187 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
     });
   };
 
-  // 3) 公休目標の不足分を、影響の小さい曜日から補う
+  /** 指定日の該当職員が関わる時間帯のうち、必要人数に対する最小余剰人数を返す */
+  const staffingSurplus = (date: string, staffId: string): number => {
+    if (closedSet.has(date)) return 999;
+    const targetCell = cells.get(key(staffId, date));
+    if (!targetCell || targetCell.kind !== 'work' || !targetCell.start || !targetCell.end) return 999;
+    const wd = weekdayOf(date);
+    let minSurplus = 999;
+    if (useGroups) {
+      const gid = staffById.get(staffId)?.groupId;
+      if (!gid) return 999;
+      const required = input.settings.groupRequiredStaffing?.[gid]?.[wd] ?? {};
+      const groupMembers = active.filter((o) => o.groupId === gid);
+      for (const slot of input.settings.timeSlots) {
+        const need = required[slot.label];
+        if (!need || !overlapsSlot(targetCell.start, targetCell.end, slot)) continue;
+        const count = groupMembers.filter((o) => {
+          const c = cells.get(key(o.id, date));
+          return Boolean(c && c.kind === 'work' && c.start && c.end && overlapsSlot(c.start, c.end, slot));
+        }).length;
+        minSurplus = Math.min(minSurplus, count - need);
+      }
+      return minSurplus;
+    }
+    const required = input.settings.requiredStaffing[wd] ?? {};
+    for (const slot of input.settings.timeSlots) {
+      const need = required[slot.label];
+      if (!need || !overlapsSlot(targetCell.start, targetCell.end, slot)) continue;
+      const count = active.filter((o) => {
+        const c = cells.get(key(o.id, date));
+        return Boolean(c && c.kind === 'work' && c.start && c.end && overlapsSlot(c.start, c.end, slot));
+      }).length;
+      minSurplus = Math.min(minSurplus, count - need);
+    }
+    return minSurplus;
+  };
+
+  // 月〜日単位のカレンダー週インデックスを作成（公休分散・週あたり勤務日数目安で共通利用）
+  const weeks: string[][] = [];
+  const weekOfIdx: number[] = [];
+  for (let i = 0; i < dates.length; i++) {
+    if (i === 0 || weekdayOf(dates[i]) === 1) weeks.push([]);
+    weeks[weeks.length - 1].push(dates[i]);
+    weekOfIdx.push(weeks.length - 1);
+  }
+
   const dayPreference = (date: string) => {
     const wd = weekdayOf(date);
     return wd === 0 ? 0 : wd === 6 ? 1 : 2; // 日曜→土曜→平日
   };
+
+  // 3) 公休目標の不足分を、月内に均等に分散して補う（週の休み偏り最小 → 最長連勤区間の中央優先 → 既設公休からの距離最大）
   for (const st of active) {
     let shortage = st.publicHolidayTarget - publicCount(st.id);
-    if (shortage <= 0) continue;
-    const candidates = dates
-      .filter((d) => cells.get(key(st.id, d))?.kind === 'work')
-      .sort((a, b) => dayPreference(a) - dayPreference(b) || a.localeCompare(b));
-    for (const date of candidates) {
-      if (shortage <= 0) break;
-      // 必要人数を割る日は公休にしない（割ってしまう場合は未達として残す）
-      if (wouldBreakStaffing(date, st.id)) continue;
-      const cell = cells.get(key(st.id, date))!;
+    while (shortage > 0) {
+      const eligible = dates
+        .map((_, idx) => idx)
+        .filter((i) => !closedSet.has(dates[i]) && cells.get(key(st.id, dates[i]))?.kind === 'work' && !wouldBreakStaffing(dates[i], st.id));
+      if (!eligible.length) break;
+
+      const minTier = Math.min(...eligible.map((i) => dayPreference(dates[i])));
+      const pool = eligible.filter((i) => dayPreference(dates[i]) === minTier);
+      const pubIndices = dates
+        .map((d, idx) => (cells.get(key(st.id, d))?.kind === 'publicHoliday' ? idx : -1))
+        .filter((idx) => idx >= 0);
+
+      let bestIdx = pool[0];
+      let bestScore: [number, number, number, number, number, number] | null = null;
+      for (const i of pool) {
+        const weekDates = weeks[weekOfIdx[i]];
+        const weekRestCount = weekDates.filter((d) => cells.get(key(st.id, d))?.kind !== 'work').length;
+        let runStart = i;
+        while (runStart > 0 && cells.get(key(st.id, dates[runStart - 1]))?.kind === 'work') runStart -= 1;
+        let runEnd = i;
+        while (runEnd + 1 < dates.length && cells.get(key(st.id, dates[runEnd + 1]))?.kind === 'work') runEnd += 1;
+        const runLen = runEnd - runStart + 1;
+        const distToRunMid = Math.abs(i - (runStart + runEnd) / 2);
+        const minDistToPub = pubIndices.length
+          ? Math.min(...pubIndices.map((p) => Math.abs(i - p)))
+          : dates.length;
+        const surplus = staffingSurplus(dates[i], st.id);
+        const score: [number, number, number, number, number, number] = [
+          weekRestCount,
+          -runLen,
+          -minDistToPub,
+          distToRunMid,
+          -surplus,
+          i,
+        ];
+        if (
+          !bestScore ||
+          score.some((val, k) => {
+            if (val !== bestScore![k]) return val < bestScore![k];
+            return false;
+          })
+        ) {
+          let isBetter = !bestScore;
+          if (bestScore) {
+            for (let k = 0; k < score.length; k++) {
+              if (score[k] !== bestScore[k]) {
+                isBetter = score[k] < bestScore[k];
+                break;
+              }
+            }
+          }
+          if (isBetter) {
+            bestScore = score;
+            bestIdx = i;
+          }
+        }
+      }
+
+      const cell = cells.get(key(st.id, dates[bestIdx]))!;
       cell.kind = 'publicHoliday';
       cell.start = null; cell.end = null; cell.shiftTypeId = null;
       shortage -= 1;
+    }
+  }
+
+  // 3b) 週あたり勤務日数の目安（weeklyWorkDaysTarget）に沿って余剰勤務日を調整する
+  const dateIdxMap = new Map(dates.map((d, i) => [d, i]));
+  for (const weekDates of weeks) {
+    const openDaysInWeek = weekDates.filter((d) => !closedSet.has(d)).length;
+    if (openDaysInWeek === 0) continue;
+    const capFor = (st: Staff): number => {
+      const target = st.weeklyWorkDaysTarget;
+      if (!target || target <= 0) return Infinity;
+      if (openDaysInWeek >= 4) return target;
+      return Math.min(target, Math.round((target * openDaysInWeek) / 5));
+    };
+
+    while (true) {
+      let pickedStaff: Staff | null = null;
+      let maxExcess = 0;
+      for (const st of active) {
+        const cap = capFor(st);
+        if (!Number.isFinite(cap)) continue;
+        const workInWeek = weekDates.filter((d) => cells.get(key(st.id, d))?.kind === 'work');
+        const excess = workInWeek.length - cap;
+        if (excess <= 0) continue;
+        const hasTrimmable = workInWeek.some((d) => !wouldBreakStaffing(d, st.id));
+        if (!hasTrimmable) continue;
+        if (excess > maxExcess) {
+          maxExcess = excess;
+          pickedStaff = st;
+        }
+      }
+      if (!pickedStaff) break;
+
+      const trimmable = weekDates.filter(
+        (d) => cells.get(key(pickedStaff!.id, d))?.kind === 'work' && !wouldBreakStaffing(d, pickedStaff!.id),
+      );
+      let bestDate = trimmable[0];
+      let bestScore: [number, number, number, number, string] | null = null;
+      for (const d of trimmable) {
+        const availFlag = explicitAvailable.has(key(pickedStaff.id, d)) ? 1 : 0;
+        const surplus = staffingSurplus(d, pickedStaff.id);
+        const pref = dayPreference(d);
+        const idx = dateIdxMap.get(d)!;
+        const leftWork = idx > 0 && cells.get(key(pickedStaff.id, dates[idx - 1]))?.kind === 'work' ? 1 : 0;
+        const rightWork = idx + 1 < dates.length && cells.get(key(pickedStaff.id, dates[idx + 1]))?.kind === 'work' ? 1 : 0;
+        const adjWork = leftWork + rightWork;
+        const score: [number, number, number, number, string] = [availFlag, -surplus, pref, -adjWork, d];
+        let isBetter = !bestScore;
+        if (bestScore) {
+          for (let k = 0; k < score.length; k++) {
+            if (score[k] !== bestScore[k]) {
+              isBetter = score[k] < bestScore[k];
+              break;
+            }
+          }
+        }
+        if (isBetter) {
+          bestScore = score;
+          bestDate = d;
+        }
+      }
+      const cell = cells.get(key(pickedStaff.id, bestDate))!;
+      cell.kind = 'off';
+      cell.start = null;
+      cell.end = null;
+      cell.shiftTypeId = null;
     }
   }
 
@@ -182,13 +354,15 @@ export function checkUnmet(
   dates: string[] = monthDates(input.month),
 ): UnmetItem[] {
   const unmet: UnmetItem[] = [];
+  const closedSet = new Set(input.closedDates ?? []);
   const active = input.staff.filter((s) => s.active);
   const byKey = new Map(cells.map((c) => [`${c.staffId}|${c.date}`, c]));
 
   const useGroups = Boolean(input.settings.useGroups && input.settings.groups && input.settings.groups.length > 0);
 
-  // 必要人数（曜日 × 時間帯 / グループ別有効時はグループごと）
+  // 必要人数（曜日 × 時間帯 / グループ別有効時はグループごと。休所日は対象外）
   for (const date of dates) {
+    if (closedSet.has(date)) continue;
     const wd = weekdayOf(date);
     if (useGroups) {
       for (const group of input.settings.groups!) {

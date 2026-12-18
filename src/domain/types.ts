@@ -49,6 +49,8 @@ export interface Staff {
   groupId?: string | null;
   // 公休の目標日数（月あたり）
   publicHolidayTarget: number;
+  // 週あたり勤務日数の目安（任意: 1〜7。設定時は週ごとの勤務日数を目安へ近づける）
+  weeklyWorkDaysTarget?: number | null;
   // 1日の所定労働時間（時間）。有給の時間単位換算の基準（FR-05-3）
   prescribedHoursPerDay: number;
   // 専用リンク（FR-01-2）
@@ -81,6 +83,7 @@ export interface ScheduleCell {
   // 有給の単位（kind='leave' のとき）: 'full' | 'half' | 時間単位は hours で表す
   leaveUnit?: 'full' | 'half' | 'hours';
   leaveHours?: number; // leaveUnit='hours' のときの時間数。'half' の併用（半日有給＋残り勤務）は実績側で扱う
+  note?: string | null; // 日別例外ラベル（研修・振休・ヘルプ等）
 }
 
 export interface MailSendResult {
@@ -102,6 +105,8 @@ export interface MonthSchedule {
   status: 'collecting' | 'editing' | 'confirmed' | 'aggregated';
   requestStartDate?: string | null; // 'YYYY-MM-DD'
   requestDeadline: string | null; // 'YYYY-MM-DD'
+  closedDates?: DateStr[]; // 休所日（全員休み・必要人数判定から除外）
+  dayNotes?: Record<DateStr, string>; // 日ごとの施設側備考（始業式・研修等）
   cells: ScheduleCell[]; // 予定（確定した体制表）
   confirmedAt: string | null;
   aggregatedAt?: string | null;
@@ -123,6 +128,7 @@ export interface ActualCell {
   breakOverrideMinutes: number | null; // 休憩の個別上書き（FR-07-1）
   leaveUnit?: 'full' | 'half' | 'hours';
   leaveHours?: number;
+  note?: string | null;
   manuallyEdited?: boolean;
 }
 
