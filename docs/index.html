@@ -258,6 +258,10 @@
     <label id="dlgStTargetWrap">公休目標日数（月あたり） <input id="dlgStTarget" type="number" min="0" value="8" style="width:70px"></label>
     <label>週あたり勤務日数の目安（任意・1〜7） <input id="dlgStWeeklyDays" type="number" min="1" max="7" placeholder="なし" style="width:80px"></label>
     <label>1日の所定労働時間（時間） <input id="dlgStHours" type="number" min="1" step="0.5" value="8" style="width:70px"></label>
+    <label>表示順（任意・小さいほど上） <input id="dlgStDisplayOrder" type="number" placeholder="自動" style="width:76px"></label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="dlgStIsHelp"> ヘルプ職員（常に最下段・名前に「（ヘルプ）」表示）</label>
   </div>
   <div class="row" id="dlgStGroupWrap" style="display:none">
     <label>所属グループ <select id="dlgStGroup"></select></label>
@@ -387,6 +391,26 @@
   <div class="row" style="margin-top:10px">
     <button class="primary" id="dayInfoSave">保存</button>
     <button id="dayInfoCancel">閉じる</button>
+  </div>
+  <div id="bulkWorkSection" style="display:none;border-top:1px solid #ddd;margin-top:12px;padding-top:10px">
+    <h4 style="margin:0 0 6px">この日の勤務時刻を一括変更</h4>
+    <p class="muted" style="margin:0 0 6px">この日に「勤務」が入っている職員の開始・終了時刻をまとめて変更します（休み・公休・有給の職員は変わりません）。</p>
+    <div class="row">
+      <label>対象
+        <select id="bulkWorkTarget">
+          <option value="all">勤務中の全員</option>
+          <option value="fulltime">常勤のみ</option>
+          <option value="parttime">非常勤のみ</option>
+        </select>
+      </label>
+      <label id="bulkWorkShiftWrap" style="display:none">シフト種別 <select id="bulkWorkShiftType"></select></label>
+    </div>
+    <div class="preset-row" id="bulkWorkPresets"></div>
+    <div class="row">
+      <label>開始 <input id="bulkWorkStart" type="time" value="08:30"></label>
+      <label>終了 <input id="bulkWorkEnd" type="time" value="17:30"></label>
+      <button type="button" class="primary" id="bulkWorkApplyBtn">勤務中の職員に一括適用</button>
+    </div>
   </div>
 </dialog>
 
@@ -887,6 +911,13 @@ function daysOf(month) {
   return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
 }
 
+function staffDisplayName(s) {
+  if (!s) return '';
+  const base = String(s.name || '');
+  if (!s.isHelp) return base;
+  return /(?:（ヘルプ）|\(ヘルプ\))$/.test(base) ? base : `${base}（ヘルプ）`;
+}
+
 function cellDisplayLabel(c, shiftTypes, isClosed) {
   if (!c) return isClosed ? '休所' : '';
   const note = c.note ? String(c.note).trim() : '';
@@ -1011,16 +1042,26 @@ function renderUnmetHtml(unmet) {
 
 function renderDraftSummaryHtml(staffList, draftSummary) {
   if (!draftSummary || !draftSummary.length) return '<p class="muted">叩き台を生成すると集計プレビューが表示されます</p>';
-  const nameOf = (id) => (staffList.find((s) => s.id === id) || {}).name || id;
+  const nameOf = (id) => {
+    const st = staffList.find((s) => s.id === id);
+    return st ? staffDisplayName(st) : id;
+  };
   const fmt = (min) => `${Math.floor(min / 60)}時間${min % 60}分`;
-  return '<table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>勤務日数</th><th>公休</th><th>有給(全日)</th><th>有給(半日)</th><th>有給(時間)</th></tr>' +
-    draftSummary.map((s) => `<tr><td>${escHtml(nameOf(s.staffId))}</td><td>${fmt(s.totalActualMinutes)}</td><td>${s.attendanceDays}</td><td>${s.workDays}</td><td>${s.publicHolidays}</td><td>${s.leaveFullDays}</td><td>${s.leaveHalfDays}</td><td>${s.leaveHoursTotal}</td></tr>`).join('') + '</table>';
+  return '<table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>勤務日数</th><th>公休</th><th>休み</th><th>有給(全日)</th><th>有給(半日)</th><th>有給(時間)</th></tr>' +
+    draftSummary.map((s) => `<tr><td>${escHtml(nameOf(s.staffId))}</td><td>${fmt(s.totalActualMinutes)}</td><td>${s.attendanceDays}</td><td>${s.workDays}</td><td>${s.publicHolidays}</td><td>${s.offDays ?? 0}</td><td>${s.leaveFullDays}</td><td>${s.leaveHalfDays}</td><td>${s.leaveHoursTotal}</td></tr>`).join('') + '</table>';
 }
 
-function renderRequestDaysHtml(req) {
-  if (!req || !req.days || !Object.keys(req.days).length) return '<span class="muted">指定なし（施設の基準どおりで可）</span>';
-  return Object.entries(req.days)
-    .sort((a, b) => Number(a[0]) - Number(b[0]))
+function renderRequestDaysHtml(req, month, closedSet) {
+  if (!req || !req.days) return '<span class="muted">指定なし（施設の基準どおりで可）</span>';
+  const entries = Object.entries(req.days)
+    .filter(([day]) => {
+      if (!closedSet || !month) return true;
+      const dateStr = `${month}-${String(Number(day)).padStart(2, '0')}`;
+      return !closedSet.has(dateStr);
+    })
+    .sort((a, b) => Number(a[0]) - Number(b[0]));
+  if (!entries.length) return '<span class="muted">指定なし（施設の基準どおりで可）</span>';
+  return entries
     .map(([day, d]) => {
       if (d.kind === 'off') return `<span class="badge badge-off">${escHtml(day)}日: 休み希望</span>`;
       if (d.kind === 'leave') return `<span class="badge badge-leave">${escHtml(day)}日: 有給希望</span>`;
@@ -1059,10 +1100,11 @@ async function loadMonthDetail(month) {
     grid = `<div class="scroll"><table><tr><th class="name">職員</th>${days.map((d) => {
       const wd = WD[new Date(d + 'T00:00:00Z').getUTCDay()];
       const isClosed = closedSet.has(d);
-      return `<th class="${isClosed ? 'closed-col' : ''}">${Number(d.slice(8))}（${wd}）${isClosed ? '<br><span class="badge">休所</span>' : ''}</th>`;
+      const thAttrs = isAggregated ? '' : `data-day-meta="${escHtml(d)}" style="cursor:pointer" title="クリックで休所日・備考・一括変更"`;
+      return `<th class="${isClosed ? 'closed-col' : ''}" ${thAttrs}>${Number(d.slice(8))}（${wd}）${isClosed ? '<br><span class="badge">休所</span>' : ''}</th>`;
     }).join('')}</tr>` +
       noteRowHtml +
-      targetStaff.map((s) => `<tr><td class="name">${escHtml(s.name)}</td>` + days.map((d) => {
+      targetStaff.map((s) => `<tr><td class="name">${escHtml(staffDisplayName(s))}</td>` + days.map((d) => {
         const isClosed = closedSet.has(d);
         const c = cellMap.get(s.id + '|' + d);
         const txt = c ? escHtml(cellDisplayLabel(c, data.shiftTypes, isClosed)) : (isClosed ? '休所' : (isLockedPlan ? '' : '+'));
@@ -1093,7 +1135,7 @@ async function loadMonthDetail(month) {
 
   const filteredStatuses = onlyUnsubmitted ? statuses.filter((s) => !s.submitted) : statuses;
   const reqTableHtml = '<table><tr><th>氏名</th><th>状況</th><th>最終提出日時</th><th>希望内容（3種区分）</th><th>備考</th><th>操作</th></tr>' +
-    (filteredStatuses.map((s) => `<tr><td>${escHtml(s.name)}</td><td>${s.submitted ? '提出済み' : '未提出'}</td><td>${s.submittedAt ? escHtml(s.submittedAt.slice(0, 16).replace('T', ' ')) : '-'}</td><td class="left">${renderRequestDaysHtml(s.request)}</td><td class="left">${s.request && s.request.note ? escHtml(s.request.note) : '<span class="muted">なし</span>'}</td><td><button type="button" data-edit-req="${escHtml(s.staffId)}" ${isLockedPlan ? 'disabled' : ''}>希望を編集</button></td></tr>`).join('') || '<tr><td colspan="6">該当する職員はいません</td></tr>') +
+    (filteredStatuses.map((s) => `<tr><td>${escHtml(staffDisplayName({ name: s.name, isHelp: s.isHelp }))}</td><td>${s.submitted ? '提出済み' : '未提出'}</td><td>${s.submittedAt ? escHtml(s.submittedAt.slice(0, 16).replace('T', ' ')) : '-'}</td><td class="left">${renderRequestDaysHtml(s.request, month, closedSet)}</td><td class="left">${s.request && s.request.note ? escHtml(s.request.note) : '<span class="muted">なし</span>'}</td><td><button type="button" data-edit-req="${escHtml(s.staffId)}" ${isLockedPlan ? 'disabled' : ''}>希望を編集</button></td></tr>`).join('') || '<tr><td colspan="6">該当する職員はいません</td></tr>') +
     '</table>';
 
   const openStartInit = data.requestStartDate || (!isLockedPlan ? todayJstStr() : '');
@@ -1258,7 +1300,7 @@ function renderActualGrid(targetStaff, days, actuals, planMap, isAggregated, shi
     return `<th class="${cs.has(d) ? 'closed-col' : ''}">${Number(d.slice(8))}（${wd}）</th>`;
   }).join('')}</tr>` +
     noteRowHtml +
-    targetStaff.map((s) => `<tr><td class="name">${escHtml(s.name)}</td>` + days.map((d) => {
+    targetStaff.map((s) => `<tr><td class="name">${escHtml(staffDisplayName(s))}</td>` + days.map((d) => {
       const isClosed = cs.has(d);
       const a = aMap.get(s.id + '|' + d);
       if (!a) return `<td class="${isClosed ? 'closed-col' : ''}">${isClosed ? '休所' : ''}</td>`;
@@ -1271,10 +1313,13 @@ function renderActualGrid(targetStaff, days, actuals, planMap, isAggregated, shi
 }
 
 function renderSummary(staff, summary) {
-  const nameOf = (id) => (staff.find((s) => s.id === id) || {}).name || id;
+  const nameOf = (id) => {
+    const st = staff.find((s) => s.id === id);
+    return st ? staffDisplayName(st) : id;
+  };
   const fmt = (min) => `${Math.floor(min / 60)}時間${min % 60}分`;
-  return '<div class="scroll"><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>勤務日数</th><th>公休</th><th>有給(全日)</th><th>有給(半日)</th><th>有給(時間)</th><th>欠勤</th></tr>' +
-    summary.staff.map((s) => `<tr><td>${escHtml(nameOf(s.staffId))}</td><td>${fmt(s.totalActualMinutes)}</td><td>${s.attendanceDays}</td><td>${s.workDays}</td><td>${s.publicHolidays}</td><td>${s.leaveFullDays}</td><td>${s.leaveHalfDays}</td><td>${s.leaveHoursTotal}</td><td>${s.absentDays}</td></tr>`).join('') + '</table></div>' +
+  return '<div class="scroll"><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>勤務日数</th><th>公休</th><th>休み</th><th>有給(全日)</th><th>有給(半日)</th><th>有給(時間)</th><th>欠勤</th></tr>' +
+    summary.staff.map((s) => `<tr><td>${escHtml(nameOf(s.staffId))}</td><td>${fmt(s.totalActualMinutes)}</td><td>${s.attendanceDays}</td><td>${s.workDays}</td><td>${s.publicHolidays}</td><td>${s.offDays ?? 0}</td><td>${s.leaveFullDays}</td><td>${s.leaveHalfDays}</td><td>${s.leaveHoursTotal}</td><td>${s.absentDays}</td></tr>`).join('') + '</table></div>' +
     '<p class="muted">日ごとの出勤人数: ' + Object.entries(summary.dailyHeadcount).map(([d, n]) => `${Number(d.slice(8))}日:${n}人`).join(' / ') + '</p>' +
     '<details><summary>勤務日ごとの明細を表示</summary>' +
     summary.staff.map((s) => `<h5>${escHtml(nameOf(s.staffId))}</h5><div class="scroll"><table><tr><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>` +
@@ -1358,8 +1403,15 @@ $('actualSave').addEventListener('click', async () => {
   } catch (e) { alert('エラー: ' + e.message); }
 });
 
-// ---- 休所日・日ごとの備考ダイアログ ----
+// ---- 休所日・日ごとの備考・一括勤務変更ダイアログ ----
 let editingDayInfoDate = null;
+const BULK_TIME_PRESETS = [
+  ['08:00', '17:00'],
+  ['08:30', '17:30'],
+  ['09:00', '18:00'],
+  ['13:00', '18:30'],
+  ['14:00', '18:30'],
+];
 function openDayInfoDialog(dateStr) {
   if (!currentData || currentData.status === 'aggregated') return;
   editingDayInfoDate = dateStr;
@@ -1372,8 +1424,46 @@ function openDayInfoDialog(dateStr) {
   $('dayInfoClosed').disabled = isLocked || isSunClosed;
   $('dayInfoSunNote').style.display = isSunClosed ? '' : 'none';
   $('dayInfoNote').value = dayNotes[dateStr] || '';
+
+  const canBulk = Boolean(currentData.cells && currentData.cells.length && !isLocked && !isSunClosed && !manualClosedSet.has(dateStr));
+  $('bulkWorkSection').style.display = canBulk ? '' : 'none';
+  if (canBulk) {
+    $('bulkWorkTarget').value = 'all';
+    const isShiftMode = currentData.patternMode === 'shiftTypes';
+    $('bulkWorkShiftWrap').style.display = isShiftMode ? '' : 'none';
+    $('bulkWorkShiftType').innerHTML = '<option value="">（時刻を直接指定）</option>' +
+      (currentData.shiftTypes || []).map((t) => `<option value="${escHtml(t.id)}">${escHtml(t.name)}（${escHtml(t.start)}-${escHtml(t.end)}）</option>`).join('');
+    $('bulkWorkShiftType').value = '';
+    $('bulkWorkPresets').innerHTML = '<span class="muted">よく使う時間：</span>' +
+      BULK_TIME_PRESETS.map(([st, en]) => `<button type="button" data-bw-ct="${st}-${en}">${st}-${en}</button>`).join('');
+    $('bulkWorkPresets').querySelectorAll('[data-bw-ct]').forEach((b) => b.addEventListener('click', () => {
+      const [st, en] = b.dataset.bwCt.split('-');
+      $('bulkWorkStart').value = st;
+      $('bulkWorkEnd').value = en;
+    }));
+  }
   $('dayInfoDialog').showModal();
 }
+$('bulkWorkShiftType').addEventListener('change', () => {
+  const sid = $('bulkWorkShiftType').value;
+  const st = (currentData && currentData.shiftTypes || []).find((t) => t.id === sid);
+  if (st) { $('bulkWorkStart').value = st.start; $('bulkWorkEnd').value = st.end; }
+});
+$('bulkWorkApplyBtn').addEventListener('click', async () => {
+  if (!editingDayInfoDate) return;
+  try {
+    const shiftTypeId = currentData && currentData.patternMode === 'shiftTypes' ? ($('bulkWorkShiftType').value || null) : null;
+    const r = await api('PUT', `/api/months/${currentMonth}/days/${editingDayInfoDate}/bulk-work`, {
+      start: $('bulkWorkStart').value,
+      end: $('bulkWorkEnd').value,
+      shiftTypeId,
+      target: $('bulkWorkTarget').value,
+    });
+    $('dayInfoDialog').close();
+    await loadMonthDetail(currentMonth);
+    alert(`${r.updatedCount}名の勤務時刻を変更しました`);
+  } catch (e) { alert('エラー: ' + e.message); }
+});
 $('dayInfoCancel').addEventListener('click', () => $('dayInfoDialog').close());
 $('dayInfoSave').addEventListener('click', async () => {
   if (!editingDayInfoDate) return;
@@ -1392,7 +1482,7 @@ $('dayInfoSave').addEventListener('click', async () => {
 let editingReqStaffId = null;
 function openAdminRequestDialog(statusRow) {
   editingReqStaffId = statusRow.staffId;
-  $('adminReqTitle').textContent = `${statusRow.name} さんの希望編集（${currentMonth}）`;
+  $('adminReqTitle').textContent = `${staffDisplayName({ name: statusRow.name, isHelp: statusRow.isHelp })} さんの希望編集（${currentMonth}）`;
   const days = daysOf(currentMonth);
   const closedSet = new Set(currentData.effectiveClosedDates || currentData.closedDates || []);
   const dayNotes = currentData.dayNotes || {};
@@ -1402,7 +1492,7 @@ function openAdminRequestDialog(statusRow) {
     const wd = WD[new Date(date + 'T00:00:00Z').getUTCDay()];
     const noteTxt = dayNotes[date] ? ` <span class="muted">(${escHtml(dayNotes[date])})</span>` : '';
     if (closedSet.has(date)) {
-      return `<div class="row" style="margin-bottom:4px;background:#faf2f2;padding:3px 6px"><span>${day}日(${wd})</span><span class="badge">休所日</span>${noteTxt}</div>`;
+      return `<div class="row" style="margin-bottom:4px;background:#faf2f2;padding:3px 6px"><span>${day}日(${wd})</span><span class="badge">休所</span>${noteTxt}</div>`;
     }
     const cur = req && req.days ? req.days[day] : null;
     return `<div class="row" style="margin-bottom:4px">
@@ -1463,6 +1553,7 @@ $('helpStaffSave').addEventListener('click', async () => {
       name,
       email: $('helpStEmail').value.trim(),
       employmentType: 'parttime',
+      isHelp: true,
       publicHolidayTarget: 0,
       weeklyWorkDaysTarget: null,
       prescribedHoursPerDay: 8,
@@ -1523,7 +1614,8 @@ function openCell(key) {
   const existing = currentData.cells.find((x) => x.staffId === staffId && x.date === date);
   const c = existing || { staffId, date, kind: 'off', start: null, end: null, shiftTypeId: null };
   editingCell = { staffId, date };
-  const staffName = ((currentData.staffList || []).find((s) => s.id === staffId) || {}).name || '';
+  const st = (currentData.staffList || []).find((s) => s.id === staffId);
+  const staffName = st ? staffDisplayName(st) : '';
   $('cellTitle').textContent = `${date} ${staffName ? staffName + ' ' : ''}の編集`;
   $('cellKind').value = existing ? c.kind : 'work';
   $('cellStart').value = c.start || (existing ? '' : '14:00');
@@ -1585,10 +1677,11 @@ async function ensureSettingsCache() {
 }
 
 function syncStaffEmploymentVisibility() {
-  const isPart = $('dlgStEmploymentType').value === 'parttime';
+  const isPart = $('dlgStEmploymentType').value === 'parttime' || $('dlgStIsHelp').checked;
   $('dlgStTargetWrap').style.display = isPart ? 'none' : '';
 }
 $('dlgStEmploymentType').addEventListener('change', syncStaffEmploymentVisibility);
+$('dlgStIsHelp').addEventListener('change', syncStaffEmploymentVisibility);
 
 async function openStaffDialog(staffObj) {
   const cfg = await ensureSettingsCache();
@@ -1597,6 +1690,8 @@ async function openStaffDialog(staffObj) {
   $('dlgStName').value = staffObj ? staffObj.name : '';
   $('dlgStEmail').value = staffObj ? staffObj.email : '';
   $('dlgStEmploymentType').value = staffObj && staffObj.employmentType === 'parttime' ? 'parttime' : 'fulltime';
+  $('dlgStIsHelp').checked = Boolean(staffObj && staffObj.isHelp);
+  $('dlgStDisplayOrder').value = staffObj && typeof staffObj.displayOrder === 'number' ? String(staffObj.displayOrder) : '';
   $('dlgStTarget').value = staffObj ? staffObj.publicHolidayTarget : 8;
   $('dlgStWeeklyDays').value = staffObj && staffObj.weeklyWorkDaysTarget ? staffObj.weeklyWorkDaysTarget : '';
   $('dlgStHours').value = staffObj ? staffObj.prescribedHoursPerDay : 8;
@@ -1712,12 +1807,16 @@ $('staffDlgCancel').addEventListener('click', () => $('staffDialog').close());
 $('staffDlgSave').addEventListener('click', async () => {
   const cfg = await ensureSettingsCache();
   const weeklyRaw = $('dlgStWeeklyDays').value.trim();
+  const orderRaw = $('dlgStDisplayOrder').value.trim();
   const employmentType = $('dlgStEmploymentType').value === 'parttime' ? 'parttime' : 'fulltime';
+  const isHelp = $('dlgStIsHelp').checked;
   const payload = {
     name: $('dlgStName').value.trim(),
     email: $('dlgStEmail').value.trim(),
     employmentType,
-    publicHolidayTarget: employmentType === 'parttime' ? 0 : Number($('dlgStTarget').value),
+    isHelp,
+    displayOrder: orderRaw === '' ? null : Number(orderRaw),
+    publicHolidayTarget: employmentType === 'parttime' || isHelp ? 0 : Number($('dlgStTarget').value),
     weeklyWorkDaysTarget: weeklyRaw === '' ? null : Number(weeklyRaw),
     prescribedHoursPerDay: Number($('dlgStHours').value),
   };
@@ -1784,16 +1883,21 @@ async function loadStaff() {
   const useGroups = Boolean(cfg.settings.useGroups && cfg.settings.groups && cfg.settings.groups.length);
   const groupName = (gid) => ((cfg.settings.groups || []).find((g) => g.id === gid) || {}).name || '-';
   const fmtDt = (iso) => (iso ? iso.slice(0, 16).replace('T', ' ') : '-');
-  $('staffTable').innerHTML = '<tr><th>氏名</th><th>区分</th><th>メール</th>' + (useGroups ? '<th>グループ</th>' : '') + '<th>公休目標</th><th>週目安</th><th>所定/日</th><th>状態・リンク履歴</th><th>専用リンク</th><th>操作</th></tr>' +
+  const groupOf = (x) => (x.isHelp ? 'help' : x.employmentType === 'parttime' ? 'parttime' : 'fulltime');
+  $('staffTable').innerHTML = '<tr><th>氏名</th><th>区分</th><th>並び順</th><th>メール</th>' + (useGroups ? '<th>グループ</th>' : '') + '<th>公休目標</th><th>週目安</th><th>所定/日</th><th>状態・リンク履歴</th><th>専用リンク</th><th>操作</th></tr>' +
     staff.map((s) => {
       const fullUrl = `${pubBase}/staff.html?t=${s.linkToken}${apiQuery}`;
       const isPart = s.employmentType === 'parttime';
+      const empBadge = s.isHelp ? 'ヘルプ' : isPart ? '非常勤' : '常勤';
+      const peers = staff.filter((x) => groupOf(x) === groupOf(s));
+      const pos = peers.findIndex((x) => x.id === s.id);
       return `<tr>
-        <td>${escHtml(s.name)}</td>
-        <td>${isPart ? '非常勤' : '常勤'}</td>
+        <td>${escHtml(staffDisplayName(s))}</td>
+        <td>${empBadge}</td>
+        <td><button type="button" data-move="up" data-id="${escHtml(s.id)}" ${pos <= 0 ? 'disabled' : ''}>↑</button><button type="button" data-move="down" data-id="${escHtml(s.id)}" ${pos < 0 || pos >= peers.length - 1 ? 'disabled' : ''}>↓</button></td>
         <td>${escHtml(s.email)}</td>
         ${useGroups ? `<td>${escHtml(groupName(s.groupId))}</td>` : ''}
-        <td>${isPart ? '-' : `${s.publicHolidayTarget}日`}</td>
+        <td>${isPart || s.isHelp ? '-' : `${s.publicHolidayTarget}日`}</td>
         <td>${s.weeklyWorkDaysTarget ? `週${s.weeklyWorkDaysTarget}日` : '-'}</td>
         <td>${s.prescribedHoursPerDay}h</td>
         <td class="left">${s.active ? '在職' : '退職'} / リンク${s.linkEnabled ? '有効' : '無効'}<br><span class="muted">発行:${escHtml(fmtDt(s.linkIssuedAt))} 無効化:${escHtml(fmtDt(s.linkDisabledAt))}</span></td>
@@ -1808,6 +1912,18 @@ async function loadStaff() {
         </td>
       </tr>`;
     }).join('');
+  $('staffTable').querySelectorAll('button[data-move]').forEach((b) => b.addEventListener('click', async () => {
+    const s = staffCache.find((x) => x.id === b.dataset.id);
+    if (!s) return;
+    const peers = staffCache.filter((x) => groupOf(x) === groupOf(s));
+    const idx = peers.findIndex((x) => x.id === s.id);
+    const swapIdx = b.dataset.move === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= peers.length) return;
+    const orderedIds = peers.map((x) => x.id);
+    [orderedIds[idx], orderedIds[swapIdx]] = [orderedIds[swapIdx], orderedIds[idx]];
+    await api('PUT', '/api/staff/order', { orderedIds });
+    loadStaff();
+  }));
   $('staffTable').querySelectorAll('button[data-copy]').forEach((b) => b.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'コピー済み'; setTimeout(() => { b.textContent = 'リンクをコピー'; }, 1500); }
     catch { prompt('職員専用リンク:', b.dataset.copy); }
@@ -2011,7 +2127,7 @@ $('useUnit').addEventListener('change', () => {
 async function loadLeaveStaff() {
   const staff = await api('GET', '/api/staff');
   const prev = $('leaveStaff').value;
-  $('leaveStaff').innerHTML = staff.map((s) => `<option value="${escHtml(s.id)}">${escHtml(s.name)}${s.active ? '' : '（退職）'}</option>`).join('');
+  $('leaveStaff').innerHTML = staff.map((s) => `<option value="${escHtml(s.id)}">${escHtml(staffDisplayName(s))}${s.active ? '' : '（退職）'}</option>`).join('');
   if (prev && staff.some((s) => s.id === prev)) $('leaveStaff').value = prev;
   if (!$('leaveAsOf').value) $('leaveAsOf').value = new Date().toISOString().slice(0, 10);
   loadLeave();

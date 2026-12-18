@@ -166,10 +166,11 @@ async function init() {
 }
 $('monthSelect').addEventListener('change', () => { currentMonth = $('monthSelect').value; loadMonth(); });
 
-function renderReadonlyRequest(req, dates) {
+function renderReadonlyRequest(req, dates, closedSet) {
   if (!req) return '<p class="muted">提出した希望はありません</p>';
   const days = req.days || {};
   const rows = dates.map((date) => {
+    if (closedSet && closedSet.has(date)) return '';
     const day = Number(date.slice(8));
     const wd = WD[new Date(date + 'T00:00:00Z').getUTCDay()];
     const cur = days[day];
@@ -202,7 +203,7 @@ async function loadMonth() {
       const wd = WD[new Date(date + 'T00:00:00Z').getUTCDay()];
       const noteHtml = dayNotes[date] ? `<span class="muted" style="margin-left:6px">（${escHtml(dayNotes[date])}）</span>` : '';
       if (closedSet.has(date)) {
-        return `<div class="day" style="background:#faf2f2"><span class="d">${day}日（${wd}）</span><span class="badge badge-off">休所日</span>${noteHtml}</div>`;
+        return `<div class="day" style="background:#faf2f2"><span class="d">${day}日（${wd}）</span><span class="badge badge-off">休所</span>${noteHtml}</div>`;
       }
       const cur = req && req.days ? req.days[day] : null;
       return `<div class="day"><span class="d">${day}日（${wd}）</span>
@@ -251,7 +252,7 @@ async function loadMonth() {
     } else {
       $('readonlyReqNotice').textContent = '現在、施設側で体制表を調整中です。自分の提出内容のみ確認できます。';
     }
-    $('readonlyReqList').innerHTML = renderReadonlyRequest(req, dates);
+    $('readonlyReqList').innerHTML = renderReadonlyRequest(req, dates, new Set(data.closedDates || []));
     $('readonlyReqNote').textContent = req && req.note ? `備考: ${req.note}` : '';
     $('mySchedule').innerHTML = '<p class="muted">まだ確定していません</p>';
   }

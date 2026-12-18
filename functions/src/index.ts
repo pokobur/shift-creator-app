@@ -177,6 +177,10 @@ export const api = onRequest(
         res.status(201).json(await service.createStaff(uid, body));
         return;
       }
+      if (path === '/api/staff/order' && method === 'PUT') {
+        res.status(200).json(await service.reorderStaff(uid, body));
+        return;
+      }
       if (seg[1] === 'staff' && seg[2]) {
         const staffId = seg[2];
         if (seg.length === 3 && method === 'PUT') {
@@ -258,6 +262,10 @@ export const api = onRequest(
         }
         if (action === 'cells' && seg[4] && seg[5] && method === 'PUT') {
           res.status(200).json(await service.updateCell(uid, month, seg[4], seg[5], body));
+          return;
+        }
+        if (action === 'days' && seg[4] && seg[5] === 'bulk-work' && method === 'PUT') {
+          res.status(200).json(await service.bulkUpdateDayWork(uid, month, seg[4], body));
           return;
         }
         if (action === 'confirm' && method === 'POST') {

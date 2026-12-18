@@ -44,6 +44,8 @@ export interface Staff {
   email: string;
   active: boolean; // 在職中か
   employmentType?: EmploymentType; // 雇用区分（未設定は常勤 'fulltime'）
+  isHelp?: boolean; // ヘルプ職員（常に最下段表示・「（ヘルプ）」付与）
+  displayOrder?: number | null; // 同一区分内での手動並び順（小さいほど上）
   // 方式A: 曜日(0=日..6=土) -> 基本勤務時間。null はその曜日は勤務なし
   weekdayHours: Record<number, { start: TimeStr; end: TimeStr } | null>;
   // 方式Bで使う場合の基準シフト種別ID（後方互換用）
@@ -123,6 +125,8 @@ export interface MonthSchedule {
   } | null;
   staffNameMap?: Record<string, string>;
   staffEmploymentTypeMap?: Record<string, EmploymentType>;
+  staffIsHelpMap?: Record<string, boolean>;
+  staffDisplayOrderMap?: Record<string, number | null>;
   mailResults?: MonthMailBatch[];
 }
 

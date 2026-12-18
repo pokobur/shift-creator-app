@@ -15,7 +15,7 @@ import type {
   StaffRequest,
   UnmetItem,
 } from './types.ts';
-import { effectiveClosedDates, monthDates, toMinutes, weekdayOf } from './dates.ts';
+import { effectiveClosedDates, formatStaffDisplayName, monthDates, toMinutes, weekdayOf } from './dates.ts';
 
 export interface GenerateInput {
   month: string;
@@ -35,7 +35,7 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
   const dates = monthDates(input.month);
   const closedSet = new Set(effectiveClosedDates(input.month, input.closedDates, input.settings.closeOnSundays));
   const active = input.staff.filter((s) => s.active);
-  const isPartTime = (st: Staff) => st.employmentType === 'parttime';
+  const isPartTime = (st: Staff) => st.employmentType === 'parttime' || Boolean(st.isHelp);
   const restKind = (st: Staff): 'off' | 'publicHoliday' => (isPartTime(st) ? 'off' : 'publicHoliday');
   const reqByStaff = new Map(input.requests.map((r) => [r.staffId, r]));
   const cells = new Map<string, ScheduleCell>();
@@ -415,13 +415,14 @@ export function checkUnmet(
 
   // 公休と連勤（職員ごと）
   for (const st of active) {
-    if (st.employmentType !== 'parttime') {
+    const dispName = formatStaffDisplayName(st);
+    if (st.employmentType !== 'parttime' && !st.isHelp) {
       const pub = dates.filter((d) => byKey.get(`${st.id}|${d}`)?.kind === 'publicHoliday').length;
       if (pub < st.publicHolidayTarget) {
         unmet.push({
           kind: 'publicHoliday',
           staffId: st.id,
-          detail: `${st.name}: 公休 ${pub} 日 / 目標 ${st.publicHolidayTarget} 日`,
+          detail: `${dispName}: 公休 ${pub} 日 / 目標 ${st.publicHolidayTarget} 日`,
         });
       }
     }
@@ -435,7 +436,7 @@ export function checkUnmet(
       unmet.push({
         kind: 'consecutive',
         staffId: st.id,
-        detail: `${st.name}: 最長 ${maxStreak} 連勤 / 上限 ${input.settings.maxConsecutiveWorkDays}`,
+        detail: `${dispName}: 最長 ${maxStreak} 連勤 / 上限 ${input.settings.maxConsecutiveWorkDays}`,
       });
     }
   }

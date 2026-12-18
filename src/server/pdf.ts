@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import PDFDocument from 'pdfkit';
 import type { ActualCell, ScheduleCell, ShiftType, Staff } from '../domain/types.ts';
 import type { StaffMonthlySummary } from '../domain/aggregate.ts';
-import { monthDates, todayJst, weekdayOf } from '../domain/dates.ts';
+import { formatStaffDisplayName, monthDates, todayJst, weekdayOf } from '../domain/dates.ts';
 
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const KIND_JA: Record<string, string> = {
@@ -117,7 +117,7 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
 
   const pageWidth = doc.page.width - 48; // 841.89 - 48 = 793.89
   const pageBottom = doc.page.height - 24;
-  const nameW = 76;
+  const nameW = 82;
   const dayW = (pageWidth - nameW) / dates.length;
   const headerH = 24;
   const noteH = 22;
@@ -176,7 +176,7 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
       y = drawTitleAndHeader();
     }
     doc.rect(24, y, nameW, rowH).fillAndStroke('#ffffff', '#aaaaaa');
-    doc.fillColor('#222222').fontSize(7.5).text(st.name, 27, y + 6, {
+    doc.fillColor('#222222').fontSize(7).text(formatStaffDisplayName(st), 27, y + 6, {
       width: nameW - 6,
       height: rowH - 4,
       ellipsis: true,
@@ -239,7 +239,7 @@ export function makeSummaryPdf(input: SummaryPdfInput): Promise<Buffer> {
   const pageW = doc.page.width - margin * 2; // 595.28 - 56 = 539.28
   const pageBottom = doc.page.height - margin;
   const facilityPrefix = input.facilityName ? `${input.facilityName} / ` : '';
-  const nameMap = new Map(input.staffList.map((s) => [s.id, s.name]));
+  const nameMap = new Map(input.staffList.map((s) => [s.id, formatStaffDisplayName(s)]));
 
   const ensureSpace = (neededH: number, onNewPage?: () => void) => {
     if (y + neededH > pageBottom) {
@@ -273,7 +273,7 @@ export function makeSummaryPdf(input: SummaryPdfInput): Promise<Buffer> {
   // セクション1: 職員別集計表
   doc.fillColor('#222222').fontSize(10).text('1. 職員別集計', margin, y);
   y += 16;
-  const sumWidths = [94, 75, 50, 50, 44, 56, 56, 58, 56]; // 合計 539
+  const sumWidths = [90, 68, 46, 46, 38, 38, 54, 54, 57, 48]; // 合計 539
   const drawSumHeader = () => {
     drawRow(
       [
@@ -282,15 +282,16 @@ export function makeSummaryPdf(input: SummaryPdfInput): Promise<Buffer> {
         { w: sumWidths[2], text: '出勤日数' },
         { w: sumWidths[3], text: '勤務日数' },
         { w: sumWidths[4], text: '公休' },
-        { w: sumWidths[5], text: '有給(全日)' },
-        { w: sumWidths[6], text: '有給(半日)' },
-        { w: sumWidths[7], text: '有給(時間)' },
-        { w: sumWidths[8], text: '欠勤' },
+        { w: sumWidths[5], text: '休み' },
+        { w: sumWidths[6], text: '有給(全日)' },
+        { w: sumWidths[7], text: '有給(半日)' },
+        { w: sumWidths[8], text: '有給(時間)' },
+        { w: sumWidths[9], text: '欠勤' },
       ],
       y,
       18,
       '#eef4ee',
-      7.5,
+      7,
     );
     y += 18;
   };
@@ -304,15 +305,16 @@ export function makeSummaryPdf(input: SummaryPdfInput): Promise<Buffer> {
         { w: sumWidths[2], text: String(s.attendanceDays) },
         { w: sumWidths[3], text: String(s.workDays) },
         { w: sumWidths[4], text: String(s.publicHolidays) },
-        { w: sumWidths[5], text: String(s.leaveFullDays) },
-        { w: sumWidths[6], text: String(s.leaveHalfDays) },
-        { w: sumWidths[7], text: `${s.leaveHoursTotal}h` },
-        { w: sumWidths[8], text: String(s.absentDays) },
+        { w: sumWidths[5], text: String(s.offDays ?? 0) },
+        { w: sumWidths[6], text: String(s.leaveFullDays) },
+        { w: sumWidths[7], text: String(s.leaveHalfDays) },
+        { w: sumWidths[8], text: `${s.leaveHoursTotal}h` },
+        { w: sumWidths[9], text: String(s.absentDays) },
       ],
       y,
       18,
       '#ffffff',
-      7.5,
+      7,
     );
     y += 18;
   }

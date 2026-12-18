@@ -25,6 +25,7 @@ export interface StaffMonthlySummary {
   workDays: number;
   attendanceDays: number; // 出勤日数
   publicHolidays: number;
+  offDays: number; // 休み日数（公休以外の休み・休所等）
   leaveFullDays: number;
   leaveHalfDays: number;
   leaveHoursTotal: number;
@@ -47,6 +48,7 @@ export function summarizeStaff(
     workDays: 0,
     attendanceDays: 0,
     publicHolidays: 0,
+    offDays: 0,
     leaveFullDays: 0,
     leaveHalfDays: 0,
     leaveHoursTotal: 0,
@@ -75,6 +77,8 @@ export function summarizeStaff(
       else s.leaveFullDays += 1;
     } else if (c.kind === 'publicHoliday') {
       s.publicHolidays += 1;
+    } else if (c.kind === 'off') {
+      s.offDays += 1;
     } else if (c.kind === 'absent') {
       s.absentDays += 1;
     }

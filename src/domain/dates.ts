@@ -88,14 +88,54 @@ export function effectiveClosedDates(
   return [...set].sort();
 }
 
-/** 画面・出力共通の並び順（常勤を上にあいうえお順、非常勤をその下にあいうえお順） */
-export function sortStaffForDisplay<T extends { name: string; employmentType?: 'fulltime' | 'parttime'; id?: string }>(
-  list: readonly T[],
-): T[] {
+/** ヘルプ職員には重複を避けつつ末尾に「（ヘルプ）」を付けて返す */
+export function formatStaffDisplayName(staff: { name: string; isHelp?: boolean }): string {
+  const base = staff.name ?? '';
+  if (!staff.isHelp) return base;
+  if (/(?:（ヘルプ）|\(ヘルプ\))$/.test(base)) return base;
+  return `${base}（ヘルプ）`;
+}
+
+/** 休所日に含まれる日の希望入力を除外した days マップを返す */
+export function filterRequestDaysForClosed<T>(
+  month: string,
+  days: Record<number, T> | Record<string, T> | undefined | null,
+  closedDates: readonly string[],
+): Record<number, T> {
+  const out: Record<number, T> = {};
+  if (!days) return out;
+  const closedSet = new Set(closedDates);
+  for (const [k, v] of Object.entries(days)) {
+    const dayNum = Number(k);
+    if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 31) continue;
+    const date = `${month}-${String(dayNum).padStart(2, '0')}`;
+    if (closedSet.has(date)) continue;
+    out[dayNum] = v;
+  }
+  return out;
+}
+
+/** 画面・出力共通の並び順（常勤を上・非常勤を中・ヘルプ職員を最下段、各グループ内は手動順→あいうえお順） */
+export function sortStaffForDisplay<
+  T extends {
+    name: string;
+    employmentType?: 'fulltime' | 'parttime';
+    isHelp?: boolean;
+    displayOrder?: number | null;
+    id?: string;
+  },
+>(list: readonly T[]): T[] {
+  const groupRank = (x: T) => (x.isHelp ? 2 : x.employmentType === 'parttime' ? 1 : 0);
+  const orderVal = (x: T) => (typeof x.displayOrder === 'number' && Number.isFinite(x.displayOrder) ? x.displayOrder : null);
   return [...list].sort((a, b) => {
-    const rankA = a.employmentType === 'parttime' ? 1 : 0;
-    const rankB = b.employmentType === 'parttime' ? 1 : 0;
+    const rankA = groupRank(a);
+    const rankB = groupRank(b);
     if (rankA !== rankB) return rankA - rankB;
+    const ordA = orderVal(a);
+    const ordB = orderVal(b);
+    if (ordA !== null && ordB !== null && ordA !== ordB) return ordA - ordB;
+    if (ordA !== null && ordB === null) return -1;
+    if (ordA === null && ordB !== null) return 1;
     const nameCmp = (a.name ?? '').localeCompare(b.name ?? '', 'ja');
     if (nameCmp !== 0) return nameCmp;
     return (a.id ?? '').localeCompare(b.id ?? '');
