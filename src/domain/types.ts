@@ -4,6 +4,8 @@
 export type DateStr = string; // 'YYYY-MM-DD'
 export type TimeStr = string; // 'HH:MM'
 
+export type EmploymentType = 'fulltime' | 'parttime';
+
 export interface GroupDef {
   id: string;
   name: string;
@@ -25,6 +27,8 @@ export interface FacilitySettings {
   // グループ一覧とグループ別必要人数（groupId -> weekday -> slotLabel -> count）
   groups?: GroupDef[];
   groupRequiredStaffing?: Record<string, Record<number, Record<string, number>>>;
+  // 日曜を自動で休所にするか（施設設定。初期値はON）
+  closeOnSundays?: boolean;
 }
 
 export interface ShiftType {
@@ -39,6 +43,7 @@ export interface Staff {
   name: string;
   email: string;
   active: boolean; // 在職中か
+  employmentType?: EmploymentType; // 雇用区分（未設定は常勤 'fulltime'）
   // 方式A: 曜日(0=日..6=土) -> 基本勤務時間。null はその曜日は勤務なし
   weekdayHours: Record<number, { start: TimeStr; end: TimeStr } | null>;
   // 方式Bで使う場合の基準シフト種別ID（後方互換用）
@@ -114,8 +119,10 @@ export interface MonthSchedule {
     patternMode: FacilitySettings['patternMode'];
     breakTiers: FacilitySettings['breakTiers'];
     shiftTypes: ShiftType[];
+    closeOnSundays?: boolean;
   } | null;
   staffNameMap?: Record<string, string>;
+  staffEmploymentTypeMap?: Record<string, EmploymentType>;
   mailResults?: MonthMailBatch[];
 }
 

@@ -8,13 +8,13 @@ import { createServer, type IncomingMessage, type ServerResponse} from 'node:htt
 import { randomBytes} from 'node:crypto';
 import { readFileSync} from 'node:fs';
 import type { Store} from '../store/store.ts';
-import type { ActualCell, FacilitySettings, MailSendResult, MonthSchedule, ScheduleCell, Staff, StaffRequest} from '../domain/types.ts';
+import type { ActualCell, EmploymentType, FacilitySettings, MailSendResult, MonthSchedule, ScheduleCell, Staff, StaffRequest} from '../domain/types.ts';
 import { generateDraft, checkUnmet} from '../domain/generate.ts';
 import { makeGrant, grantBalances, remainingDays, formatRemainingLeave} from '../domain/leave.ts';
 import { summarizeStaff, summarizeDraft, dailyHeadcount} from '../domain/aggregate.ts';
 import { makeXlsx, type CellValue} from './xlsx.ts';
 import { makeSchedulePdf, makeSummaryPdf} from './pdf.ts';
-import { monthDates, normalizeDateInput, todayJst} from '../domain/dates.ts';
+import { dayWithWeekday, effectiveClosedDates, monthDates, normalizeDateInput, sortStaffForDisplay, todayJst} from '../domain/dates.ts';
 
 function send(res: ServerResponse, status: number, body: unknown): void {
 res.writeHead(status, { 'content-type': 'application/json; charset=utf-8'});
@@ -50,14 +50,30 @@ return `http://${host}`;
 export function createAppServer(store: Store) {
 const sessions = new Set<string>();
 
-const genInput = (month: string) => ({
-month,
-staff: store.state.staff,
-requests: store.state.requests.filter((r) => r.month === month),
-settings: store.state.settings,
-shiftTypes: store.state.shiftTypes,
-closedDates: store.month(month)?.closedDates ?? [],
-});
+const closeOnSundaysFor = (m: MonthSchedule | undefined): boolean => {
+  if (m && (m.status === 'confirmed' || m.status === 'aggregated') && m.settingsSnapshot?.closeOnSundays !== undefined) {
+    return Boolean(m.settingsSnapshot.closeOnSundays);
+  }
+  return Boolean(store.state.settings.closeOnSundays);
+};
+
+const effectiveClosedFor = (month: string): string[] => {
+  const m = store.month(month);
+  return effectiveClosedDates(month, m?.closedDates, closeOnSundaysFor(m));
+};
+
+const genInput = (month: string) => {
+  const m = store.month(month);
+  const closeOnSundays = closeOnSundaysFor(m);
+  return {
+    month,
+    staff: store.state.staff,
+    requests: store.state.requests.filter((r) => r.month === month),
+    settings: store.state.settings.closeOnSundays === closeOnSundays ? store.state.settings : { ...store.state.settings, closeOnSundays },
+    shiftTypes: store.state.shiftTypes,
+    closedDates: m?.closedDates ?? [],
+  };
+};
 
 const summarySettingsFor = (m: MonthSchedule | undefined): FacilitySettings => {
 if (m && m.status === 'aggregated' && m.settingsSnapshot) {
@@ -92,6 +108,7 @@ id,
 name: m.staffNameMap?.[id] ?? '削除済み職員',
 email: '',
 active: false,
+employmentType: m.staffEmploymentTypeMap?.[id] ?? 'fulltime',
 weekdayHours: {},
 defaultShiftTypeId: null,
 publicHolidayTarget: 0,
@@ -101,9 +118,9 @@ linkEnabled: false,
 });
 }
 }
-return result;
+return sortStaffForDisplay(result);
 }
-return store.state.staff.filter((s) => s.active || idSet.has(s.id));
+return sortStaffForDisplay(store.state.staff.filter((s) => s.active || idSet.has(s.id)));
 };
 
 const sendMonthMails = (
@@ -308,7 +325,7 @@ month: m.month,
 status: m.status,
 requestStartDate: m.requestStartDate?? null,
 deadline: m.requestDeadline,
-closedDates: m.closedDates ?? [],
+closedDates: effectiveClosedFor(month),
 dayNotes: m.dayNotes ?? {},
 isClosed,
 patternMode: m.settingsSnapshot?.patternMode?? store.state.settings.patternMode,
@@ -369,9 +386,16 @@ const n = Number(raw);
 if (!Number.isInteger(n) || n < 1 || n > 7) return 'INVALID';
 return n;
 };
-if (path === '/api/staff' && method === 'GET') return send(res, 200, store.state.staff);
+const parseEmploymentType = (raw: unknown, defaultValue?: EmploymentType): EmploymentType | undefined | 'INVALID' => {
+if (raw === undefined || raw === null || raw === '') return defaultValue;
+if (raw === 'fulltime' || raw === 'parttime') return raw;
+return 'INVALID';
+};
+if (path === '/api/staff' && method === 'GET') return send(res, 200, sortStaffForDisplay(store.state.staff));
 if (path === '/api/staff' && method === 'POST') {
 const body = await readBody(req);
+const emp = parseEmploymentType(body.employmentType, 'fulltime');
+if (emp === 'INVALID') return send(res, 400, { error: '雇用区分は fulltime または parttime を指定してください' });
 const wt = parseWeeklyTarget(body.weeklyWorkDaysTarget);
 if (wt === 'INVALID') return send(res, 400, { error: '週あたり勤務日数の目安は 1〜7 の整数で入力してください' });
 const staff: Staff = {
@@ -379,11 +403,12 @@ id: store.newId(),
 name: body.name,
 email: body.email,
 active: true,
+employmentType: emp,
 weekdayHours: body.weekdayHours?? {},
 defaultShiftTypeId: body.defaultShiftTypeId?? null,
 ...(body.weekdayShiftTypeIds !== undefined ? { weekdayShiftTypeIds: body.weekdayShiftTypeIds } : {}),
 ...(body.groupId !== undefined ? { groupId: body.groupId } : {}),
-publicHolidayTarget: body.publicHolidayTarget?? 0,
+publicHolidayTarget: emp === 'parttime' ? 0 : (body.publicHolidayTarget?? 0),
 ...(wt !== undefined ? { weeklyWorkDaysTarget: wt } : {}),
 prescribedHoursPerDay: body.prescribedHoursPerDay?? 8,
 linkToken: store.newToken(),
@@ -400,10 +425,15 @@ const staff = store.staffById(seg[2]);
 if (!staff) return send(res, 404, { error: '職員が見つかりません'});
 if (seg.length === 3 && method === 'PUT') {
 const body = await readBody(req);
+const emp = parseEmploymentType(body.employmentType);
+if (emp === 'INVALID') return send(res, 400, { error: '雇用区分は fulltime または parttime を指定してください' });
 const wt = parseWeeklyTarget(body.weeklyWorkDaysTarget);
 if (wt === 'INVALID') return send(res, 400, { error: '週あたり勤務日数の目安は 1〜7 の整数で入力してください' });
 const patch = { ...body };
 if (wt !== undefined) patch.weeklyWorkDaysTarget = wt;
+if (emp !== undefined) patch.employmentType = emp;
+const nextEmp = patch.employmentType ?? staff.employmentType ?? 'fulltime';
+if (nextEmp === 'parttime') patch.publicHolidayTarget = 0;
 Object.assign(staff, patch, { id: staff.id, linkToken: staff.linkToken});
 store.save();
 return send(res, 200, staff);
@@ -432,6 +462,10 @@ if (inMonth) {
 m.staffNameMap = {
 ...(m.staffNameMap ?? {}),
 [staff.id]: pastNames === 'keep' ? staff.name : '削除済み職員',
+};
+m.staffEmploymentTypeMap = {
+...(m.staffEmploymentTypeMap ?? {}),
+[staff.id]: staff.employmentType ?? 'fulltime',
 };
 }
 } else {
@@ -543,9 +577,17 @@ const monthStaff = staffForMonth(month);
 const monthSettings = summarySettingsFor(m);
 return send(res, 200, {
 ...m,
+effectiveClosedDates: effectiveClosedFor(month),
+closeOnSundays: closeOnSundaysFor(m),
 unmet: m.cells.length? checkUnmet(m.cells, genInput(month)): [],
 staffIds: monthStaff.map((s) => s.id),
-staffList: monthStaff.map((s) => ({ id: s.id, name: s.name, active: s.active, groupId: s.groupId ?? null })),
+staffList: monthStaff.map((s) => ({
+id: s.id,
+name: s.name,
+active: s.active,
+employmentType: s.employmentType ?? 'fulltime',
+groupId: s.groupId ?? null,
+})),
 draftSummary: m.cells.length ? monthStaff.map((s) => summarizeDraft(m.cells, s, month, monthSettings)) : [],
 patternMode: m.settingsSnapshot?.patternMode ?? store.state.settings.patternMode,
 shiftTypes: shiftTypesFor(m),
@@ -632,17 +674,16 @@ if (typeof v === 'string' && v.trim()) nextNotes[d] = v.trim().slice(0, 120);
 m.dayNotes = nextNotes;
 }
 store.save();
-return send(res, 200, { closedDates: m.closedDates ?? [], dayNotes: m.dayNotes ?? {}, unmet: m.cells.length ? checkUnmet(m.cells, genInput(month)) : [] });
+return send(res, 200, { closedDates: m.closedDates ?? [], effectiveClosedDates: effectiveClosedFor(month), dayNotes: m.dayNotes ?? {}, unmet: m.cells.length ? checkUnmet(m.cells, genInput(month)) : [] });
 }
 if (action === 'requests' && !seg[4] && method === 'GET') {
 return send(
 res,
 200,
-store.state.staff
-.filter((s) => s.active)
+sortStaffForDisplay(store.state.staff.filter((s) => s.active))
 .map((s) => {
 const r = store.state.requests.find((x) => x.staffId === s.id && x.month === month);
-return { staffId: s.id, name: s.name, submitted:!!r?.submittedAt, submittedAt: r?.submittedAt?? null, request: r?? null};
+return { staffId: s.id, name: s.name, employmentType: s.employmentType ?? 'fulltime', submitted:!!r?.submittedAt, submittedAt: r?.submittedAt?? null, request: r?? null};
 }),
 );
 }
@@ -731,12 +772,18 @@ m.settingsSnapshot = {
 patternMode: store.state.settings.patternMode,
 breakTiers: structuredClone(store.state.settings.breakTiers),
 shiftTypes: structuredClone(store.state.shiftTypes),
+closeOnSundays: Boolean(store.state.settings.closeOnSundays),
 };
 const nameMap: Record<string, string> = { ...(m.staffNameMap ?? {}) };
+const empMap: Record<string, EmploymentType> = { ...(m.staffEmploymentTypeMap ?? {}) };
 for (const s of store.state.staff) {
-if (m.cells.some((c) => c.staffId === s.id)) nameMap[s.id] = s.name;
+if (m.cells.some((c) => c.staffId === s.id)) {
+nameMap[s.id] = s.name;
+empMap[s.id] = s.employmentType ?? 'fulltime';
+}
 }
 m.staffNameMap = nameMap;
+m.staffEmploymentTypeMap = empMap;
 // 実績の初期値は予定のコピー。再確定時は未修正セルのみ新予定で更新し、手修正済みセルは保持する（FR-06-1 / Q9案A）
 for (const cell of m.cells) {
 const existingActual = store.state.actuals.find((a) => a.staffId === cell.staffId && a.date === cell.date);
@@ -798,6 +845,7 @@ m.settingsSnapshot = {
 patternMode: store.state.settings.patternMode,
 breakTiers: structuredClone(store.state.settings.breakTiers),
 shiftTypes: structuredClone(store.state.shiftTypes),
+closeOnSundays: Boolean(store.state.settings.closeOnSundays),
 };
 store.save();
 return send(res, 200, { ok: true, month: m});
@@ -851,7 +899,8 @@ const dates = monthDates(month);
 const shiftMap = new Map(shiftTypesFor(m).map((t) => [t.id, t]));
 const kindName = (kind: string) =>
 kind === 'work'? '勤務': kind === 'publicHoliday'? '公休': kind === 'leave'? '有給': kind === 'absent'? '欠勤': '休み';
-const closedSet = new Set(m.closedDates ?? []);
+const effectiveClosed = effectiveClosedFor(month);
+const closedSet = new Set(effectiveClosed);
 const dayNotes = m.dayNotes ?? {};
 const cellLabel = (kind: string, start: string | null, end: string | null, shiftTypeId?: string | null, note?: string | null, isClosed = false) => {
 const n = note ? note.trim() : '';
@@ -861,7 +910,7 @@ const timePart = `${start ?? ''}-${end ?? ''}`;
 const base = st ? `${st.name}(${timePart})` : timePart;
 return n ? `${n} ${base}` : base;
 }
-const base = kind === 'publicHoliday'? '公休': kind === 'leave'? '有給': kind === 'absent'? '欠勤': isClosed ? '休所' : '休';
+const base = kind === 'publicHoliday'? '公休': kind === 'leave'? '有給': kind === 'absent'? '欠勤': isClosed ? '休所' : '休み';
 return n ? (kind === 'off' ? n : `${base}(${n})`) : base;
 };
 const staffList = staffForMonth(month);
@@ -874,7 +923,7 @@ for (const a of store.state.actuals.filter((x) => x.date.startsWith(month))) sou
 } else {
 for (const c of m.cells) source[`${c.staffId}|${c.date}`] = c;
 }
-const rows: CellValue[][] = [['職員', ...dates.map((d) => Number(d.slice(8)))],
+const rows: CellValue[][] = [['職員', ...dates.map((d) => dayWithWeekday(d))],
 ['備考', ...dates.map((d) => [closedSet.has(d) ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join(' / '))],
 ...staffList.map((s) => [s.name, ...dates.map((d) => {
 const c = source[`${s.id}|${d}`];
@@ -893,7 +942,7 @@ for (const { staff: s, sum} of summaries) {
 rows.push([s.name, sum.totalActualMinutes, sum.attendanceDays, sum.workDays, sum.publicHolidays, sum.leaveFullDays, sum.leaveHalfDays, sum.leaveHoursTotal, sum.absentDays]);
 }
 rows.push([]);
-rows.push(['日ごとの出勤人数', ...dates.map((d) => Number(d.slice(8)))]);
+rows.push(['日ごとの出勤人数', ...dates.map((d) => dayWithWeekday(d))]);
 const hc = dailyHeadcount(monthActuals, month);
 rows.push(['人数', ...dates.map((d) => hc[d] ?? 0)]);
 rows.push([]);
@@ -922,7 +971,7 @@ cells: m.cells,
 actuals: monthActuals,
 dailyHeadcount: hc,
 shiftTypes: shiftTypesFor(m),
-closedDates: m.closedDates ?? [],
+closedDates: effectiveClosed,
 dayNotes,
 });
 res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${seg[4]}"`});
@@ -947,7 +996,7 @@ if (seg[4] === 'print.html') {
 const useActuals = url.searchParams.get('source') === 'actuals';
 const monthActuals = store.state.actuals.filter((a) => a.date.startsWith(month));
 const hc = dailyHeadcount(monthActuals, month);
-const head = dates.map((d) => `<th>${Number(d.slice(8))}${closedSet.has(d) ? '<br>休所' : ''}</th>`).join('');
+const head = dates.map((d) => `<th>${dayWithWeekday(d)}${closedSet.has(d) ? '<br>休所' : ''}</th>`).join('');
 const notesRow = `<tr><th>備考</th>${dates.map((d) => `<td>${escHtml([closedSet.has(d) ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join(' / '))}</td>`).join('')}</tr>`;
 const gridMap = useActuals
 ? new Map(monthActuals.map((a) => [`${a.staffId}|${a.date}`, a]))

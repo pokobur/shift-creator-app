@@ -4,6 +4,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   ActualCell,
+  EmploymentType,
   FacilitySettings,
   MailSendResult,
   MonthSchedule,
@@ -12,7 +13,14 @@ import type {
   Staff,
   StaffRequest,
 } from '../domain/types.ts';
-import { monthDates, normalizeDateInput, todayJst } from '../domain/dates.ts';
+import {
+  dayWithWeekday,
+  effectiveClosedDates,
+  monthDates,
+  normalizeDateInput,
+  sortStaffForDisplay,
+  todayJst,
+} from '../domain/dates.ts';
 import { generateDraft, checkUnmet } from '../domain/generate.ts';
 import { makeGrant, grantBalances, remainingDays, formatRemainingLeave } from '../domain/leave.ts';
 import { summarizeStaff, summarizeDraft, dailyHeadcount } from '../domain/aggregate.ts';
@@ -85,13 +93,26 @@ export class AppService {
     return m;
   }
 
+  private closeOnSundaysFor(data: FacilityData, m: MonthSchedule | undefined): boolean {
+    if (m && (m.status === 'confirmed' || m.status === 'aggregated') && m.settingsSnapshot?.closeOnSundays !== undefined) {
+      return Boolean(m.settingsSnapshot.closeOnSundays);
+    }
+    return Boolean(data.settings.closeOnSundays);
+  }
+
+  private effectiveClosedFor(data: FacilityData, month: string): string[] {
+    const m = data.months.find((x) => x.month === month);
+    return effectiveClosedDates(month, m?.closedDates, this.closeOnSundaysFor(data, m));
+  }
+
   private genInput(data: FacilityData, month: string) {
     const m = data.months.find((x) => x.month === month);
+    const closeOnSundays = this.closeOnSundaysFor(data, m);
     return {
       month,
       staff: data.staff,
       requests: data.requests.filter((r) => r.month === month),
-      settings: data.settings,
+      settings: data.settings.closeOnSundays === closeOnSundays ? data.settings : { ...data.settings, closeOnSundays },
       shiftTypes: data.shiftTypes,
       closedDates: m?.closedDates ?? [],
     };
@@ -131,6 +152,7 @@ export class AppService {
             name: m.staffNameMap?.[id] ?? '削除済み職員',
             email: '',
             active: false,
+            employmentType: m.staffEmploymentTypeMap?.[id] ?? 'fulltime',
             weekdayHours: {},
             defaultShiftTypeId: null,
             publicHolidayTarget: 0,
@@ -140,9 +162,9 @@ export class AppService {
           });
         }
       }
-      return result;
+      return sortStaffForDisplay(result);
     }
-    return data.staff.filter((s) => s.active || idSet.has(s.id));
+    return sortStaffForDisplay(data.staff.filter((s) => s.active || idSet.has(s.id)));
   }
 
   private editedActualsFor(data: FacilityData, month: string) {
@@ -347,7 +369,13 @@ export class AppService {
   async listStaff(uid: string) {
     await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
-    return data.staff;
+    return sortStaffForDisplay(data.staff);
+  }
+
+  private parseEmploymentType(raw: unknown, defaultValue?: EmploymentType): EmploymentType | undefined {
+    if (raw === undefined || raw === null || raw === '') return defaultValue;
+    if (raw === 'fulltime' || raw === 'parttime') return raw;
+    throw new HttpError(400, '雇用区分は fulltime（常勤）または parttime（非常勤）を指定してください');
   }
 
   private parseWeeklyWorkDaysTarget(raw: unknown): number | null | undefined {
@@ -363,17 +391,19 @@ export class AppService {
   async createStaff(uid: string, body: any) {
     await this.billing.requireActiveBilling(uid);
     const data = await this.repo.loadFacility(uid);
+    const employmentType = this.parseEmploymentType(body.employmentType, 'fulltime')!;
     const weeklyTarget = this.parseWeeklyWorkDaysTarget(body.weeklyWorkDaysTarget);
     const staff: Staff = {
       id: randomUUID(),
       name: body.name,
       email: body.email,
       active: true,
+      employmentType,
       weekdayHours: body.weekdayHours ?? {},
       defaultShiftTypeId: body.defaultShiftTypeId ?? null,
       ...(body.weekdayShiftTypeIds !== undefined ? { weekdayShiftTypeIds: body.weekdayShiftTypeIds } : {}),
       ...(body.groupId !== undefined ? { groupId: body.groupId } : {}),
-      publicHolidayTarget: body.publicHolidayTarget ?? 0,
+      publicHolidayTarget: employmentType === 'parttime' ? 0 : (body.publicHolidayTarget ?? 0),
       ...(weeklyTarget !== undefined ? { weeklyWorkDaysTarget: weeklyTarget } : {}),
       prescribedHoursPerDay: body.prescribedHoursPerDay ?? 8,
       linkToken: randomBytes(24).toString('base64url'),
@@ -392,9 +422,13 @@ export class AppService {
     const data = await this.repo.loadFacility(uid);
     const staff = data.staff.find((s) => s.id === staffId);
     if (!staff) throw new HttpError(404, '職員が見つかりません');
+    const employmentType = this.parseEmploymentType(body.employmentType);
     const weeklyTarget = this.parseWeeklyWorkDaysTarget(body.weeklyWorkDaysTarget);
     const patch = { ...body };
     if (weeklyTarget !== undefined) patch.weeklyWorkDaysTarget = weeklyTarget;
+    if (employmentType !== undefined) patch.employmentType = employmentType;
+    const nextEmployment = patch.employmentType ?? staff.employmentType ?? 'fulltime';
+    if (nextEmployment === 'parttime') patch.publicHolidayTarget = 0;
     Object.assign(staff, patch, { id: staff.id, linkToken: staff.linkToken });
     await this.repo.saveFacility(uid, data);
     await this.repo.syncLinkTokens(uid, data.staff);
@@ -432,6 +466,10 @@ export class AppService {
           m.staffNameMap = {
             ...(m.staffNameMap ?? {}),
             [staff.id]: pastNames === 'keep' ? staff.name : '削除済み職員',
+          };
+          m.staffEmploymentTypeMap = {
+            ...(m.staffEmploymentTypeMap ?? {}),
+            [staff.id]: staff.employmentType ?? 'fulltime',
           };
         }
       } else {
@@ -582,9 +620,17 @@ export class AppService {
     const monthSettings = this.summarySettingsFor(data, m);
     return {
       ...m,
+      effectiveClosedDates: this.effectiveClosedFor(data, month),
+      closeOnSundays: this.closeOnSundaysFor(data, m),
       unmet: m.cells.length ? checkUnmet(m.cells, this.genInput(data, month)) : [],
       staffIds: monthStaff.map((s) => s.id),
-      staffList: monthStaff.map((s) => ({ id: s.id, name: s.name, active: s.active, groupId: s.groupId ?? null })),
+      staffList: monthStaff.map((s) => ({
+        id: s.id,
+        name: s.name,
+        active: s.active,
+        employmentType: s.employmentType ?? 'fulltime',
+        groupId: s.groupId ?? null,
+      })),
       draftSummary: m.cells.length ? monthStaff.map((s) => summarizeDraft(m.cells, s, month, monthSettings)) : [],
       patternMode: m.settingsSnapshot?.patternMode ?? data.settings.patternMode,
       shiftTypes: this.shiftTypesFor(data, m),
@@ -724,6 +770,7 @@ export class AppService {
     await this.repo.saveFacility(uid, data);
     return {
       closedDates: m.closedDates ?? [],
+      effectiveClosedDates: this.effectiveClosedFor(data, month),
       dayNotes: m.dayNotes ?? {},
       unmet: m.cells.length ? checkUnmet(m.cells, this.genInput(data, month)) : [],
     };
@@ -758,18 +805,17 @@ export class AppService {
     const data = await this.repo.loadFacility(uid);
     const m = data.months.find((x) => x.month === month);
     if (!m) throw new HttpError(404, '対象月がありません');
-    return data.staff
-      .filter((s) => s.active)
-      .map((s) => {
-        const r = data.requests.find((x) => x.staffId === s.id && x.month === month);
-        return {
-          staffId: s.id,
-          name: s.name,
-          submitted: Boolean(r?.submittedAt),
-          submittedAt: r?.submittedAt ?? null,
-          request: r ?? null,
-        };
-      });
+    return sortStaffForDisplay(data.staff.filter((s) => s.active)).map((s) => {
+      const r = data.requests.find((x) => x.staffId === s.id && x.month === month);
+      return {
+        staffId: s.id,
+        name: s.name,
+        employmentType: s.employmentType ?? 'fulltime',
+        submitted: Boolean(r?.submittedAt),
+        submittedAt: r?.submittedAt ?? null,
+        request: r ?? null,
+      };
+    });
   }
 
   async generateMonth(uid: string, month: string) {
@@ -852,12 +898,18 @@ export class AppService {
       patternMode: data.settings.patternMode,
       breakTiers: structuredClone(data.settings.breakTiers),
       shiftTypes: structuredClone(data.shiftTypes),
+      closeOnSundays: Boolean(data.settings.closeOnSundays),
     };
     const nameMap: Record<string, string> = { ...(m.staffNameMap ?? {}) };
+    const empMap: Record<string, EmploymentType> = { ...(m.staffEmploymentTypeMap ?? {}) };
     for (const s of data.staff) {
-      if (m.cells.some((c) => c.staffId === s.id)) nameMap[s.id] = s.name;
+      if (m.cells.some((c) => c.staffId === s.id)) {
+        nameMap[s.id] = s.name;
+        empMap[s.id] = s.employmentType ?? 'fulltime';
+      }
     }
     m.staffNameMap = nameMap;
+    m.staffEmploymentTypeMap = empMap;
     for (const cell of m.cells) {
       const existingActual = data.actuals.find((a) => a.staffId === cell.staffId && a.date === cell.date);
       if (!existingActual) {
@@ -928,6 +980,7 @@ export class AppService {
       patternMode: data.settings.patternMode,
       breakTiers: structuredClone(data.settings.breakTiers),
       shiftTypes: structuredClone(data.shiftTypes),
+      closeOnSundays: Boolean(data.settings.closeOnSundays),
     };
     await this.repo.saveFacility(uid, data);
     return { ok: true, month: m };
@@ -1006,7 +1059,8 @@ export class AppService {
     const shiftMap = new Map(shiftTypes.map((t) => [t.id, t]));
     const kindName = (k: string) =>
       k === 'work' ? '勤務' : k === 'publicHoliday' ? '公休' : k === 'leave' ? '有給' : k === 'absent' ? '欠勤' : '休み';
-    const closedSet = new Set(m.closedDates ?? []);
+    const effectiveClosed = this.effectiveClosedFor(data, month);
+    const closedSet = new Set(effectiveClosed);
     const dayNotes = m.dayNotes ?? {};
     const cellLabel = (
       k: string,
@@ -1024,7 +1078,7 @@ export class AppService {
         return n ? `${n} ${base}` : base;
       }
       const base =
-        k === 'publicHoliday' ? '公休' : k === 'leave' ? '有給' : k === 'absent' ? '欠勤' : isClosed ? '休所' : '休';
+        k === 'publicHoliday' ? '公休' : k === 'leave' ? '有給' : k === 'absent' ? '欠勤' : isClosed ? '休所' : '休み';
       return n ? (k === 'off' ? n : `${base}(${n})`) : base;
     };
     const staffList = this.staffForMonth(data, month);
@@ -1053,7 +1107,7 @@ export class AppService {
         for (const c of m.cells) source[`${c.staffId}|${c.date}`] = c;
       }
       const rows: CellValue[][] = [
-        ['職員', ...dates.map((d) => Number(d.slice(8)))],
+        ['職員', ...dates.map((d) => dayWithWeekday(d))],
         [
           '備考',
           ...dates.map((d) => [closedSet.has(d) ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join(' / ')),
@@ -1090,7 +1144,7 @@ export class AppService {
         ]);
       }
       rows.push([]);
-      rows.push(['日ごとの出勤人数', ...dates.map((d) => Number(d.slice(8)))]);
+      rows.push(['日ごとの出勤人数', ...dates.map((d) => dayWithWeekday(d))]);
       const hc = dailyHeadcount(monthActuals, month);
       rows.push(['人数', ...dates.map((d) => hc[d] ?? 0)]);
       rows.push([]);
@@ -1121,7 +1175,7 @@ export class AppService {
         actuals: monthActuals,
         dailyHeadcount: hc,
         shiftTypes,
-        closedDates: m.closedDates ?? [],
+        closedDates: effectiveClosed,
         dayNotes,
       });
       await saveIfPossible(kind, 'application/pdf', buffer);
@@ -1145,7 +1199,7 @@ export class AppService {
     if (kind === 'print.html') {
       const useActuals = sourceParam === 'actuals';
       const hc = dailyHeadcount(monthActuals, month);
-      const head = dates.map((d) => `<th>${Number(d.slice(8))}${closedSet.has(d) ? '<br>休所' : ''}</th>`).join('');
+      const head = dates.map((d) => `<th>${dayWithWeekday(d)}${closedSet.has(d) ? '<br>休所' : ''}</th>`).join('');
       const notesRow = `<tr><th>備考</th>${dates
         .map((d) => `<td>${escHtml([closedSet.has(d) ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join(' / '))}</td>`)
         .join('')}</tr>`;
@@ -1243,7 +1297,7 @@ export class AppService {
       status: m.status,
       requestStartDate: m.requestStartDate ?? null,
       deadline: m.requestDeadline,
-      closedDates: m.closedDates ?? [],
+      closedDates: this.effectiveClosedFor(data, month),
       dayNotes: m.dayNotes ?? {},
       isClosed,
       patternMode: m.settingsSnapshot?.patternMode ?? data.settings.patternMode,

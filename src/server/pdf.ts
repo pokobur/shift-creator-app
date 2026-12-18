@@ -80,7 +80,7 @@ function cellLines(
     return { text: extra ? `有給\n${extra}` : '有給', bg: '#fdeeda' };
   }
   if (cell.kind === 'absent') return { text: note ? `欠勤\n${note}` : '欠勤', bg: '#f9dede' };
-  return { text: note || (isClosed ? '休所' : '休'), bg: isClosed ? '#f5ebeb' : '#eeeeee' };
+  return { text: note || (isClosed ? '休所' : '休み'), bg: isClosed ? '#f5ebeb' : '#eeeeee' };
 }
 
 export interface SchedulePdfInput {
@@ -140,8 +140,8 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
       const isClosed = closedSet.has(d);
       const bg = isClosed ? '#f3e2e2' : wd === 0 ? '#fbeaea' : wd === 6 ? '#eaf1fb' : '#eef4ee';
       doc.rect(x, y, dayW, headerH).fillAndStroke(bg, '#888888');
-      doc.fillColor('#222222').fontSize(7).text(`${Number(d.slice(8))}\n${WD[wd]}`, x + 1, y + 3, {
-        width: dayW - 2,
+      doc.fillColor('#222222').fontSize(6).text(`${Number(d.slice(8))}\n（${WD[wd]}）`, x + 0.5, y + 3, {
+        width: dayW - 1,
         align: 'center',
         lineGap: 0,
       });
@@ -330,13 +330,13 @@ export function makeSummaryPdf(input: SummaryPdfInput): Promise<Buffer> {
     const labelW = 55;
     const cellW = (pageW - labelW) / chunk.length;
     drawRow(
-      [{ w: labelW, text: '日付' }, ...chunk.map((d) => ({ w: cellW, text: `${Number(d.slice(8))}日` }))],
+      [{ w: labelW, text: '日付' }, ...chunk.map((d) => ({ w: cellW, text: `${Number(d.slice(8))}（${WD[weekdayOf(d)]}）` }))],
       y,
-      16,
+      18,
       '#eef4ee',
-      7,
+      5.8,
     );
-    y += 16;
+    y += 18;
     drawRow(
       [{ w: labelW, text: '人数' }, ...chunk.map((d) => ({ w: cellW, text: String(input.dailyHeadcount[d] ?? 0) }))],
       y,

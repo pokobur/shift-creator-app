@@ -91,6 +91,7 @@ export function defaultFacilitySettings(): FacilitySettings {
     useGroups: false,
     groups: [],
     groupRequiredStaffing: {},
+    closeOnSundays: true,
   };
 }
 

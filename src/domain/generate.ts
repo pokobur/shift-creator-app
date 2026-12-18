@@ -15,7 +15,7 @@ import type {
   StaffRequest,
   UnmetItem,
 } from './types.ts';
-import { monthDates, toMinutes, weekdayOf } from './dates.ts';
+import { effectiveClosedDates, monthDates, toMinutes, weekdayOf } from './dates.ts';
 
 export interface GenerateInput {
   month: string;
@@ -33,8 +33,10 @@ function overlapsSlot(start: string, end: string, slot: { start: string; end: st
 
 export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; unmet: UnmetItem[] } {
   const dates = monthDates(input.month);
-  const closedSet = new Set(input.closedDates ?? []);
+  const closedSet = new Set(effectiveClosedDates(input.month, input.closedDates, input.settings.closeOnSundays));
   const active = input.staff.filter((s) => s.active);
+  const isPartTime = (st: Staff) => st.employmentType === 'parttime';
+  const restKind = (st: Staff): 'off' | 'publicHoliday' => (isPartTime(st) ? 'off' : 'publicHoliday');
   const reqByStaff = new Map(input.requests.map((r) => [r.staffId, r]));
   const cells = new Map<string, ScheduleCell>();
   const key = (staffId: string, date: string) => `${staffId}|${date}`;
@@ -48,12 +50,12 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
     if (input.settings.patternMode === 'shiftTypes') {
       const sid = st.weekdayShiftTypeIds ? st.weekdayShiftTypeIds[wd] : st.defaultShiftTypeId;
       const t = sid ? input.shiftTypes.find((x) => x.id === sid) : undefined;
-      if (!t) return { staffId: st.id, date, kind: 'publicHoliday', start: null, end: null, shiftTypeId: null };
+      if (!t) return { staffId: st.id, date, kind: restKind(st), start: null, end: null, shiftTypeId: null };
       return { staffId: st.id, date, kind: 'work', start: t.start, end: t.end, shiftTypeId: t.id };
     }
     const h = st.weekdayHours[wd];
-    // 勤務パターンで勤務なしの曜日は公休として数える（公休目標は週休を含む前提。土台段階の定義）
-    if (!h) return { staffId: st.id, date, kind: 'publicHoliday', start: null, end: null, shiftTypeId: null };
+    // 勤務パターンで勤務なしの曜日は常勤なら公休、非常勤なら休みとして扱う
+    if (!h) return { staffId: st.id, date, kind: restKind(st), start: null, end: null, shiftTypeId: null };
     return { staffId: st.id, date, kind: 'work', start: h.start, end: h.end, shiftTypeId: null };
   };
 
@@ -73,7 +75,7 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
         cell.kind = 'leave';
         cell.start = null; cell.end = null; cell.shiftTypeId = null; cell.leaveUnit = 'full';
       } else if (d.kind === 'off') {
-        cell.kind = 'publicHoliday';
+        cell.kind = restKind(st);
         cell.start = null; cell.end = null; cell.shiftTypeId = null;
       } else if (d.kind === 'available' && d.start && d.end) {
         // 勤務なし曜日であっても出勤可能時間帯の希望があれば勤務候補にする（Q4-d）
@@ -179,8 +181,9 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
     return wd === 0 ? 0 : wd === 6 ? 1 : 2; // 日曜→土曜→平日
   };
 
-  // 3) 公休目標の不足分を、月内に均等に分散して補う（週の休み偏り最小 → 最長連勤区間の中央優先 → 既設公休からの距離最大）
+  // 3) 公休目標の不足分を、月内に均等に分散して補う（常勤のみ対象。非常勤には公休目標を設定しない）
   for (const st of active) {
+    if (isPartTime(st)) continue;
     let shortage = st.publicHolidayTarget - publicCount(st.id);
     while (shortage > 0) {
       const eligible = dates
@@ -327,7 +330,7 @@ export function generateDraft(input: GenerateInput): { cells: ScheduleCell[]; un
             const candDate = dates[j];
             if (!wouldBreakStaffing(candDate, st.id)) {
               const cand = cells.get(key(st.id, candDate))!;
-              cand.kind = 'publicHoliday';
+              cand.kind = restKind(st);
               cand.start = null;
               cand.end = null;
               cand.shiftTypeId = null;
@@ -354,7 +357,7 @@ export function checkUnmet(
   dates: string[] = monthDates(input.month),
 ): UnmetItem[] {
   const unmet: UnmetItem[] = [];
-  const closedSet = new Set(input.closedDates ?? []);
+  const closedSet = new Set(effectiveClosedDates(input.month, input.closedDates, input.settings.closeOnSundays));
   const active = input.staff.filter((s) => s.active);
   const byKey = new Map(cells.map((c) => [`${c.staffId}|${c.date}`, c]));
 
@@ -412,13 +415,15 @@ export function checkUnmet(
 
   // 公休と連勤（職員ごと）
   for (const st of active) {
-    const pub = dates.filter((d) => byKey.get(`${st.id}|${d}`)?.kind === 'publicHoliday').length;
-    if (pub < st.publicHolidayTarget) {
-      unmet.push({
-        kind: 'publicHoliday',
-        staffId: st.id,
-        detail: `${st.name}: 公休 ${pub} 日 / 目標 ${st.publicHolidayTarget} 日`,
-      });
+    if (st.employmentType !== 'parttime') {
+      const pub = dates.filter((d) => byKey.get(`${st.id}|${d}`)?.kind === 'publicHoliday').length;
+      if (pub < st.publicHolidayTarget) {
+        unmet.push({
+          kind: 'publicHoliday',
+          staffId: st.id,
+          detail: `${st.name}: 公休 ${pub} 日 / 目標 ${st.publicHolidayTarget} 日`,
+        });
+      }
     }
     let streak = 0;
     let maxStreak = 0;

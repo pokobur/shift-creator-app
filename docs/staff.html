@@ -227,6 +227,7 @@ async function loadMonth() {
     $('readonlyRequestSection').style.display = 'none';
     $('scheduleSection').style.display = '';
     const shiftTypes = data.shiftTypes || [];
+    const closedSet = new Set(data.closedDates || []);
     const label = {
       work: (c) => {
         const st = c.shiftTypeId ? shiftTypes.find((t) => t.id === c.shiftTypeId) : null;
@@ -234,7 +235,7 @@ async function loadMonth() {
       },
       publicHoliday: () => '公休',
       leave: (c) => c.leaveUnit === 'half' ? '有給（半日）' : c.leaveUnit === 'hours' ? `有給（${c.leaveHours ?? 0}時間）` : '有給（1日）',
-      off: () => '休み',
+      off: (c) => (c.note ? c.note : (closedSet.has(c.date) ? '休所' : '休み')),
     };
     $('mySchedule').innerHTML = data.mySchedule.map((c) => {
       const wd = WD[new Date(c.date + 'T00:00:00Z').getUTCDay()];
