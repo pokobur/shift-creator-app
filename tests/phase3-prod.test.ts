@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import vm from 'node:vm';
 import type { Server } from 'node:http';
 
 import { Store } from '../src/store/store.ts';
@@ -177,15 +178,23 @@ test('本番共通サービス層: 多施設分離・Resend実送信・APIキー
 test('ソースコード内シークレット非混入チェック', () => {
   const root = new URL('..', import.meta.url).pathname;
   const files = [
-    join(root, 'docs/index.html'),
-    join(root, 'docs/staff.html'),
-    join(root, 'functions/src/index.ts'),
-    join(root, 'functions/src/firestoreRepo.ts'),
+    'docs/index.html',
+    'docs/staff.html',
+    'functions/src/index.ts',
+    'functions/src/firestoreRepo.ts',
   ];
-  for (const f of files) {
-    const content = readFileSync(f, 'utf-8');
-    assert.ok(!/AIza[0-9A-Za-z_-]{20,}/.test(content), `Firebase API key found in ${f}`);
-    assert.ok(!/\bre_[0-9A-Za-z_]{12,}/.test(content), `Resend API key found in ${f}`);
+  for (const rel of files) {
+    const content = readFileSync(join(root, rel), 'utf-8');
+    // 秘密鍵・サービスアカウント・APIシークレットは全ファイルで厳禁
+    assert.ok(!/\bre_[0-9A-Za-z_]{12,}/.test(content), `Resend API key found in ${rel}`);
+    assert.ok(!/sk_(test|live)_[0-9A-Za-z]{12,}/.test(content), `Stripe secret key found in ${rel}`);
+    assert.ok(!/whsec_[0-9A-Za-z]{12,}/.test(content), `Stripe webhook secret found in ${rel}`);
+    assert.ok(!/BEGIN\s+(RSA\s+)?PRIVATE\s+KEY/.test(content), `Private key found in ${rel}`);
+    assert.ok(!/"private_key"\s*:/.test(content), `Service account private_key found in ${rel}`);
+    // docs/index.html には公開Web識別子としての firebaseConfig を組み込むため、それ以外のファイルでのみ AIza を禁止
+    if (rel !== 'docs/index.html') {
+      assert.ok(!/AIza[0-9A-Za-z_-]{20,}/.test(content), `Firebase API key found in ${rel}`);
+    }
   }
 });
 
@@ -300,4 +309,105 @@ test('募集期間(開始日・締切日)の保存・メール・職員締切閉
   const staffHtml = readFileSync(join(root, 'docs/staff.html'), 'utf-8');
   assert.ok(staffHtml.includes("if (data.status === 'collecting' && !data.isClosed)"));
   assert.ok(staffHtml.includes("if (data.status === 'collecting' && data.isClosed)"));
+});
+
+test('組み込みFirebase接続設定と通常導線からの接続設定画面除外', () => {
+  const root = new URL('..', import.meta.url).pathname;
+  const indexHtml = readFileSync(join(root, 'docs/index.html'), 'utf-8');
+  const staffHtml = readFileSync(join(root, 'docs/staff.html'), 'utf-8');
+
+  // 1. docs/index.html に公開識別子としての firebaseConfig と API URL が組み込まれていること
+  assert.ok(indexHtml.includes("projectId: 'shift-creator-app-42969'"));
+  assert.ok(indexHtml.includes("authDomain: 'shift-creator-app-42969.firebaseapp.com'"));
+  assert.ok(indexHtml.includes("storageBucket: 'shift-creator-app-42969.firebasestorage.app'"));
+  assert.ok(indexHtml.includes("apiBaseUrl: 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api'"));
+  assert.ok(/apiKey:\s*'AIza[0-9A-Za-z_-]{20,}'/.test(indexHtml));
+
+  // 2. 通常の画面導線（ナビ・ログイン画面・停止画面）に接続設定ボタンが存在しないこと
+  assert.ok(!indexHtml.includes('id="openConnBtn"'));
+  assert.ok(!indexHtml.includes('id="editConnFromLoginBtn"'));
+  assert.ok(!indexHtml.includes('id="suspConnBtn"'));
+
+  // 3. docs/index.html と docs/staff.html のスクリプトが構文エラーなくパースできること
+  const indexScriptMatch = indexHtml.match(/<script type="module">([\s\S]*?)<\/script>/);
+  assert.ok(indexScriptMatch, 'index.html module script not found');
+  const indexScriptWithoutImports = indexScriptMatch[1].replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];\s*$/gm, '');
+  new vm.Script(indexScriptWithoutImports);
+
+  const staffScriptMatch = staffHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(staffScriptMatch, 'staff.html script not found');
+  new vm.Script(staffScriptMatch[1]);
+
+  // 4. 通常時は古い localStorage 接続設定があっても組み込み設定で上書きされること
+  const connBlockMatch = indexScriptMatch[1].match(
+    /const CFG_KEY = 'shift_prod_config_v1';[\s\S]*?function loadConnConfig\(\) \{[\s\S]*?\n\}/,
+  );
+  assert.ok(connBlockMatch, 'loadConnConfig block not found');
+
+  const createStorage = (initial: Record<string, string>) => {
+    const map = new Map(Object.entries(initial));
+    return {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => { map.set(k, v); },
+    };
+  };
+
+  const normalStorage = createStorage({
+    shift_prod_config_v1: JSON.stringify({
+      apiKey: 'stale-key',
+      projectId: 'old-proj',
+      apiBaseUrl: 'https://old.example.com',
+    }),
+  });
+  const normalResult = vm.runInNewContext(
+    `${connBlockMatch[0]}\nloadConnConfig();`,
+    { location: { search: '' }, localStorage: normalStorage, URLSearchParams },
+  );
+  assert.equal(normalResult.projectId, 'shift-creator-app-42969');
+  assert.equal(normalResult.apiBaseUrl, 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api');
+  const overwritten = JSON.parse(normalStorage.getItem('shift_prod_config_v1') || '{}');
+  assert.equal(overwritten.projectId, 'shift-creator-app-42969');
+  assert.equal(overwritten.apiBaseUrl, 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api');
+
+  // ?dev_conn=1 指定時のみ開発者上書きが有効になること
+  const devStorage = createStorage({
+    shift_prod_config_v1: JSON.stringify({
+      apiKey: 'dev-key',
+      projectId: 'dev-proj',
+      apiBaseUrl: 'http://127.0.0.1:5001/dev-proj/asia-northeast1/api',
+    }),
+  });
+  const devResult = vm.runInNewContext(
+    `${connBlockMatch[0]}\nloadConnConfig();`,
+    { location: { search: '?dev_conn=1' }, localStorage: devStorage, URLSearchParams },
+  );
+  assert.equal(devResult.projectId, 'dev-proj');
+
+  // 5. docs/staff.html も ?api= 未指定かつ古い localStorage がある場合に組み込み API URL で上書きすること
+  const staffApiBlockMatch = staffScriptMatch[1].match(
+    /function isAllowedApiOrigin[\s\S]*?function resolveApiBase\(\) \{[\s\S]*?\n\}/,
+  );
+  assert.ok(staffApiBlockMatch, 'staff resolveApiBase block not found');
+  const staffStorage = createStorage({
+    shift_staff_api_base: 'https://old-proj.cloudfunctions.net/api',
+  });
+  const staffApiDefault = vm.runInNewContext(
+    `${staffApiBlockMatch[0]}\nresolveApiBase();`,
+    { location: { search: '' }, localStorage: staffStorage, URL, URLSearchParams },
+  );
+  assert.equal(staffApiDefault, 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api');
+  assert.equal(
+    staffStorage.getItem('shift_staff_api_base'),
+    'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api',
+  );
+  const staffApiFromQuery = vm.runInNewContext(
+    `${staffApiBlockMatch[0]}\nresolveApiBase();`,
+    {
+      location: { search: '?api=https%3A%2F%2Fasia-northeast1-shift-creator-app-42969.cloudfunctions.net%2Fapi' },
+      localStorage: staffStorage,
+      URL,
+      URLSearchParams,
+    },
+  );
+  assert.equal(staffApiFromQuery, 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api');
 });

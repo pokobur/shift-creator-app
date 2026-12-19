@@ -84,21 +84,19 @@ function isAllowedApiOrigin(rawUrl) {
   return '';
 }
 
+const DEFAULT_API_BASE = 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api';
+
 function resolveApiBase() {
   const fromQuery = new URLSearchParams(location.search).get('api');
   if (fromQuery) {
     const safe = isAllowedApiOrigin(fromQuery);
     if (safe) {
-      localStorage.setItem('shift_staff_api_base', safe);
+      try { localStorage.setItem('shift_staff_api_base', safe); } catch { /* ignore */ }
       return safe;
     }
   }
-  const cached = localStorage.getItem('shift_staff_api_base') || '';
-  if (cached) {
-    const safe = isAllowedApiOrigin(cached);
-    if (safe) return safe;
-  }
-  return '';
+  try { localStorage.setItem('shift_staff_api_base', DEFAULT_API_BASE); } catch { /* ignore */ }
+  return DEFAULT_API_BASE;
 }
 
 function resolveToken() {

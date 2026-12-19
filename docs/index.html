@@ -99,14 +99,13 @@
     <button data-view="staff">職員名簿</button>
     <button data-view="settings">施設設定</button>
     <button data-view="leave">有給管理</button>
-    <button id="openConnBtn">接続設定</button>
     <button id="logout">ログアウト</button>
   </nav>
 </header>
 <main>
   <section id="connView" style="display:none">
-    <h2>Firebase・API接続設定</h2>
-    <p class="muted">APIキー類はソースコードに含めず、このブラウザ内にのみ保存します。Firebaseコンソールの「firebaseConfig」を貼り付けるか、各項目を入力してください。</p>
+    <h2>開発者向け Firebase・API接続設定（?dev_conn=1 でのみ使用）</h2>
+    <p class="muted">通常利用ではアプリ組み込みの接続設定が自動適用されます。開発・検証用に接続先を上書きしたい場合のみ変更してください。</p>
     <div class="box">
       <label>firebaseConfig JSON貼り付け（任意：入力して「反映」を押すと下の欄に自動入力されます）<br>
         <textarea id="cfgJsonPaste" rows="4" style="width:100%" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","appId":"..."}'></textarea>
@@ -123,6 +122,7 @@
     </div>
     <div class="row">
       <button class="primary" id="saveConnBtn">接続設定を保存して接続</button>
+      <button id="resetConnBtn">組み込み設定に戻す</button>
       <button id="cancelConnBtn" style="display:none">戻る</button>
       <span class="err" id="connErr"></span>
     </div>
@@ -137,7 +137,6 @@
     <div class="row">
       <button class="primary" id="loginBtn">ログイン</button>
       <button id="registerBtn">初回アカウントを作成</button>
-      <button id="editConnFromLoginBtn">接続設定を変更</button>
       <span class="err" id="loginErr"></span>
     </div>
     <p class="muted" id="loginFacilityHint">1施設1アカウントでログインします。自施設のデータのみにアクセスできます。</p>
@@ -497,6 +496,16 @@ const UNIT_JA = { full: '1日', half: '半日', hours: '時間単位' };
 const SOURCE_JA = { schedule: '体制表確定', manual: '手入力', actual: '実績連動' };
 const KIND_JA = { work: '勤務', publicHoliday: '公休', leave: '有給', absent: '欠勤', off: '休み' };
 const CFG_KEY = 'shift_prod_config_v1';
+const DEFAULT_CONN_CONFIG = Object.freeze({
+  apiKey: 'AIzaSyC5V76CCBQtf47J9B8njofkWd2x40KCweE',
+  authDomain: 'shift-creator-app-42969.firebaseapp.com',
+  projectId: 'shift-creator-app-42969',
+  storageBucket: 'shift-creator-app-42969.firebasestorage.app',
+  messagingSenderId: '881504071701',
+  appId: '1:881504071701:web:415c1c865d3c7cb6739e1c',
+  apiBaseUrl: 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api',
+});
+const IS_DEV_CONN_MODE = new URLSearchParams(location.search).get('dev_conn') === '1';
 
 let connConfig = null;
 let fbAuth = null;
@@ -514,10 +523,16 @@ function defaultPublicBase() {
 }
 
 function loadConnConfig() {
+  if (!IS_DEV_CONN_MODE) {
+    const builtIn = { ...DEFAULT_CONN_CONFIG };
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(builtIn)); } catch { /* ignore */ }
+    return builtIn;
+  }
   try {
     const raw = localStorage.getItem(CFG_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch { return null; }
+    if (raw) return { ...DEFAULT_CONN_CONFIG, ...JSON.parse(raw) };
+  } catch { /* ignore */ }
+  return { ...DEFAULT_CONN_CONFIG };
 }
 
 function fillConnForm(cfg) {
@@ -587,14 +602,24 @@ $('saveConnBtn').addEventListener('click', async () => {
   await initFirebaseApp();
 });
 
+$('resetConnBtn').addEventListener('click', async () => {
+  $('connErr').textContent = '';
+  const builtIn = { ...DEFAULT_CONN_CONFIG };
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(builtIn)); } catch { /* ignore */ }
+  connConfig = builtIn;
+  fillConnForm(connConfig);
+  await initFirebaseApp();
+});
+
 $('cancelConnBtn').addEventListener('click', () => {
   $('connView').style.display = 'none';
+  if (!fbAuth) {
+    void initFirebaseApp();
+    return;
+  }
   if (currentUser) show('months');
   else $('loginView').style.display = '';
 });
-
-$('openConnBtn').addEventListener('click', () => showConnScreen(true));
-$('editConnFromLoginBtn').addEventListener('click', () => showConnScreen(true));
 
 async function initFirebaseApp() {
   if (!connConfig || !connConfig.apiKey || !connConfig.projectId) {
@@ -607,6 +632,7 @@ async function initFirebaseApp() {
     authDomain: connConfig.authDomain,
     projectId: connConfig.projectId,
     storageBucket: connConfig.storageBucket,
+    messagingSenderId: connConfig.messagingSenderId || DEFAULT_CONN_CONFIG.messagingSenderId,
     appId: connConfig.appId,
   });
   fbAuth = getAuth(app);
@@ -824,11 +850,9 @@ function renderBillingSuspended(b) {
     <p class="muted">登録済みの職員・体制表・有給履歴・実績データを JSON ファイルとして保存できます。</p>
     <button data-backup>データのバックアップを書き出す（JSON）</button>
     <div class="row" style="margin-top:16px">
-      <button id="suspConnBtn">接続設定</button>
       <button id="suspLogoutBtn">ログアウト</button>
     </div>`;
   bindBillingActionButtons(el);
-  $('suspConnBtn').addEventListener('click', () => showConnScreen(true));
   $('suspLogoutBtn').addEventListener('click', async () => { if (fbAuth) await signOut(fbAuth); });
 }
 
@@ -2347,7 +2371,11 @@ $('addUsageBtn').addEventListener('click', async () => {
 });
 
 connConfig = loadConnConfig();
-initFirebaseApp();
+if (IS_DEV_CONN_MODE) {
+  showConnScreen(true);
+} else {
+  initFirebaseApp();
+}
 </script>
 </body>
 </html>
