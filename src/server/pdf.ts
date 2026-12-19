@@ -198,18 +198,19 @@ export function makeSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
     y += rowH;
   }
 
-  // 最下行: 出勤人数（実績）
+  // 最下行: 出勤人数
   if (y + rowH > pageBottom) {
     doc.addPage({ size: 'A4', layout: 'landscape', margin: 24 });
     doc.font('jp');
     y = drawTitleAndHeader();
   }
   doc.rect(24, y, nameW, rowH).fillAndStroke('#eef4ee', '#888888');
-  doc.fillColor('#222222').fontSize(7).text('出勤人数(実績)', 26, y + 6, { width: nameW - 4, align: 'center' });
+  doc.fillColor('#222222').fontSize(7).text('出勤人数', 26, y + 6, { width: nameW - 4, align: 'center' });
   dates.forEach((d, idx) => {
     const x = 24 + nameW + idx * dayW;
-    doc.rect(x, y, dayW, rowH).fillAndStroke('#f6faf6', '#888888');
-    doc.fillColor('#222222').fontSize(7).text(String(input.dailyHeadcount[d] ?? 0), x + 1, y + 6, {
+    const isClosed = closedSet.has(d);
+    doc.rect(x, y, dayW, rowH).fillAndStroke(isClosed ? '#f9efef' : '#f6faf6', '#888888');
+    doc.fillColor('#222222').fontSize(7).text(isClosed ? '-' : String(input.dailyHeadcount[d] ?? 0), x + 1, y + 6, {
       width: dayW - 2,
       align: 'center',
     });

@@ -64,6 +64,30 @@
   .day-chip.closed { background: #fbeaea; border-color: #d99; color: #822; font-weight: bold; }
   .day-chip.has-note { border-color: #5f9e6e; background: #eef7ef; }
   .preset-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  .headcount-row th, .headcount-row td { background: #f2f7f2; font-weight: bold; }
+  .wd-sun { color: #9a2f2f; background: #fbeaea !important; }
+  .wd-sat { color: #245086; background: #eaf1fb !important; }
+  body.overview-mode main { max-width: 100%; padding: 10px 12px; }
+  .overview-table { width: 100%; min-width: 1120px; table-layout: fixed; font-size: 10.5px; }
+  .overview-table th, .overview-table td { padding: 2px 1px; white-space: normal; line-height: 1.15; word-break: break-word; }
+  .overview-table th.name, .overview-table td.name { width: 110px; min-width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .overview-table .note-row td { font-size: 9.5px; max-width: none; }
+  @page { size: A4 landscape; margin: 8mm; }
+  @media print {
+    header, #billingBanner, .no-print { display: none !important; }
+    body { background: #fff !important; font-size: 10px; }
+    main { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    section { border: none !important; padding: 0 !important; margin: 0 !important; }
+    .scroll { overflow: visible !important; }
+    th, td, .kind-work, .kind-publicHoliday, .kind-leave, .kind-off, .kind-absent, .closed-col, .headcount-row th, .headcount-row td, .wd-sun, .wd-sat {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    td.name, th.name { position: static !important; }
+    .overview-table { min-width: 0 !important; width: 100% !important; font-size: 8.5px !important; }
+    .overview-table th.name, .overview-table td.name { width: 78px !important; min-width: 78px !important; }
+    .overview-table tr { break-inside: avoid; }
+  }
 </style>
 </head>
 <body>
@@ -71,6 +95,7 @@
   <h1>シフトクリエイター 管理画面</h1>
   <nav id="nav" style="display:none">
     <button data-view="months">月一覧</button>
+    <button data-view="overview">体制表（全体表示）</button>
     <button data-view="staff">職員名簿</button>
     <button data-view="settings">施設設定</button>
     <button data-view="leave">有給管理</button>
@@ -133,6 +158,25 @@
     </div>
     <div id="monthList"></div>
     <div id="monthDetail"></div>
+  </section>
+
+  <section id="overviewView" style="display:none">
+    <div class="row box no-print">
+      <label>対象月 <select id="overviewMonthSelect"></select></label>
+      <label>表示内容
+        <select id="overviewSourceSelect">
+          <option value="planned">体制表（予定）</option>
+          <option value="actuals">実績表</option>
+        </select>
+      </label>
+      <span id="overviewStatusBadge" class="badge"></span>
+      <button type="button" class="primary" id="overviewPrintBtn">印刷する</button>
+      <button type="button" id="overviewPdfBtn">PDF出力</button>
+      <button type="button" id="overviewXlsxBtn">Excel出力</button>
+      <button type="button" id="overviewBackBtn">月一覧へ戻る</button>
+    </div>
+    <div id="overviewHeader" style="margin-bottom:8px"></div>
+    <div id="overviewBody"></div>
   </section>
 
   <section id="staffView" style="display:none">
@@ -488,7 +532,8 @@ function fillConnForm(cfg) {
 function showConnScreen(canCancel) {
   $('nav').style.display = 'none';
   $('loginView').style.display = 'none';
-  for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
+  document.body.classList.remove('overview-mode');
+  for (const v of ['months', 'overview', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
   $('connView').style.display = '';
   $('cancelConnBtn').style.display = canCancel ? '' : 'none';
   fillConnForm(connConfig);
@@ -576,7 +621,8 @@ async function initFirebaseApp() {
       $('billingBanner').style.display = 'none';
       $('billingSuspendedView').style.display = 'none';
       $('nav').style.display = 'none';
-      for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
+      document.body.classList.remove('overview-mode');
+      for (const v of ['months', 'overview', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
       $('loginView').style.display = '';
     }
   });
@@ -824,7 +870,8 @@ function renderBillingViews() {
     $('nav').style.display = 'none';
     $('billingBanner').style.display = 'none';
     $('loginView').style.display = 'none';
-    for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
+    document.body.classList.remove('overview-mode');
+    for (const v of ['months', 'overview', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
     $('billingSuspendedView').style.display = '';
     renderBillingSuspended(billingSummary);
   } else {
@@ -881,10 +928,12 @@ function show(view) {
   $('connView').style.display = 'none';
   $('loginView').style.display = 'none';
   $('billingSuspendedView').style.display = 'none';
-  for (const v of ['months', 'staff', 'settings', 'leave']) $(v + 'View').style.display = v === view ? '' : 'none';
+  document.body.classList.toggle('overview-mode', view === 'overview');
+  for (const v of ['months', 'overview', 'staff', 'settings', 'leave']) $(v + 'View').style.display = v === view ? '' : 'none';
   $('nav').style.display = '';
   renderBillingBanner(billingSummary);
   if (view === 'months') loadMonths();
+  if (view === 'overview') loadOverview();
   if (view === 'staff') loadStaff();
   if (view === 'settings') loadSettings();
   if (view === 'leave') loadLeaveStaff();
@@ -916,6 +965,46 @@ function staffDisplayName(s) {
   const base = String(s.name || '');
   if (!s.isHelp) return base;
   return /(?:（ヘルプ）|\(ヘルプ\))$/.test(base) ? base : `${base}（ヘルプ）`;
+}
+
+function computeHeadcount(cells, days) {
+  const counts = {};
+  for (const d of days) counts[d] = 0;
+  for (const c of cells || []) {
+    if (c && c.kind === 'work' && Object.prototype.hasOwnProperty.call(counts, c.date)) {
+      counts[c.date] += 1;
+    }
+  }
+  return counts;
+}
+
+function headcountRowHtml(days, counts, closedSet, includeDataAttr) {
+  return `<tr class="headcount-row"><th class="name">出勤人数</th>` + days.map((d) => {
+    const isClosed = closedSet && closedSet.has(d);
+    const attr = includeDataAttr ? ` data-hc-date="${escHtml(d)}"` : '';
+    return `<td class="${isClosed ? 'closed-col' : ''}"${attr}>${isClosed ? '-' : (counts[d] ?? 0)}</td>`;
+  }).join('') + '</tr>';
+}
+
+function overviewCellHtml(c, shiftTypes, isClosed) {
+  if (!c) return isClosed ? '休所' : '';
+  const note = c.note ? String(c.note).trim() : '';
+  if (c.kind === 'work') {
+    const st = c.shiftTypeId && shiftTypes ? shiftTypes.find((t) => t.id === c.shiftTypeId) : null;
+    const short = (t) => (t ? String(t).replace(/^0/, '') : '');
+    const leaveSuffix = c.leaveUnit === 'half' ? '<br>+半休' : c.leaveUnit === 'hours' ? `<br>+有${c.leaveHours ?? 0}h` : '';
+    const head = note && st ? `${escHtml(note)}/${escHtml(st.name)}<br>` : note ? `${escHtml(note)}<br>` : st ? `${escHtml(st.name)}<br>` : '';
+    return `${head}${escHtml(short(c.start))}<br>${escHtml(short(c.end))}${leaveSuffix}`;
+  }
+  if (c.kind === 'leave') {
+    const base = c.leaveUnit === 'half' ? '有給<br>半' : c.leaveUnit === 'hours' ? `有給<br>${c.leaveHours ?? 0}h` : '有給';
+    return note ? `${base}<br>${escHtml(note)}` : base;
+  }
+  if (c.kind === 'off') {
+    return escHtml(note || (isClosed ? '休所' : '休み'));
+  }
+  const base = KIND_JA[c.kind] || c.kind;
+  return note ? `${escHtml(base)}<br>${escHtml(note)}` : escHtml(base);
 }
 
 function cellDisplayLabel(c, shiftTypes, isClosed) {
@@ -1111,7 +1200,9 @@ async function loadMonthDetail(month) {
         const cls = c ? `kind-${escHtml(c.kind)}${isClosed && c.kind === 'off' ? ' closed-col' : ''}` : (isClosed ? 'kind-off closed-col' : 'muted');
         if (isLockedPlan) return `<td class="${cls}" title="確定済みのため編集できません">${txt}</td>`;
         return `<td class="${cls}" data-cell="${escHtml(s.id)}|${escHtml(d)}" style="cursor:pointer" title="クリックで編集">${txt}</td>`;
-      }).join('') + '</tr>').join('') + '</table></div>';
+      }).join('') + '</tr>').join('') +
+      headcountRowHtml(days, computeHeadcount(data.cells, days), closedSet, true) +
+      '</table></div>';
   }
 
   const dayChipsHtml = days.map((d) => {
@@ -1309,7 +1400,9 @@ function renderActualGrid(targetStaff, days, actuals, planMap, isAggregated, shi
       const txt = escHtml(cellDisplayLabel(a, shiftTypes, isClosed));
       if (isAggregated) return `<td class="kind-${escHtml(a.kind)}${diff ? ' diff' : ''}">${txt}</td>`;
       return `<td class="kind-${escHtml(a.kind)}${diff ? ' diff' : ''}" data-actual="${escHtml(s.id)}|${escHtml(d)}" style="cursor:pointer" title="クリックで実績を編集">${txt}</td>`;
-    }).join('') + '</tr>').join('') + '</table></div>';
+    }).join('') + '</tr>').join('') +
+    headcountRowHtml(days, computeHeadcount(actuals, days), cs, false) +
+    '</table></div>';
 }
 
 function renderSummary(staff, summary) {
@@ -1661,11 +1754,97 @@ $('cellSave').addEventListener('click', async () => {
       td.className = `kind-${r.cell.kind}${isClosed && r.cell.kind === 'off' ? ' closed-col' : ''}`;
       td.textContent = cellDisplayLabel(r.cell, currentData.shiftTypes, isClosed);
     }
+    const hcTd = $('monthDetail').querySelector(`[data-hc-date="${editingCell.date}"]`);
+    if (hcTd) {
+      hcTd.textContent = isClosed ? '-' : String(currentData.cells.filter((x) => x.date === editingCell.date && x.kind === 'work').length);
+    }
     $('unmetBox').innerHTML = renderUnmetHtml(r.unmet);
     $('draftSummaryBox').innerHTML = renderDraftSummaryHtml(currentData.staffList || [], r.draftSummary);
     $('cellDialog').close();
   } catch (e) { alert('エラー: ' + e.message); }
 });
+
+// ---- 体制表（全体表示） ----
+async function loadOverview(requestedMonth) {
+  const [months, cfg] = await Promise.all([api('GET', '/api/months'), ensureSettingsCache()]);
+  if (!months.length) {
+    $('overviewMonthSelect').innerHTML = '<option value="">対象月なし</option>';
+    $('overviewStatusBadge').textContent = '';
+    $('overviewHeader').innerHTML = '';
+    $('overviewBody').innerHTML = '<p class="muted">まだ月がありません。「月一覧」から月を作成してください。</p>';
+    return;
+  }
+  const selected = requestedMonth && months.some((m) => m.month === requestedMonth)
+    ? requestedMonth
+    : currentMonth && months.some((m) => m.month === currentMonth)
+      ? currentMonth
+      : months[months.length - 1].month;
+  currentMonth = selected;
+  $('overviewMonthSelect').innerHTML = months
+    .map((m) => `<option value="${escHtml(m.month)}">${escHtml(m.month)}（${escHtml(STATUS_JA[m.status] || m.status)}）</option>`)
+    .join('');
+  $('overviewMonthSelect').value = selected;
+
+  const useActuals = $('overviewSourceSelect').value === 'actuals';
+  const [data, actuals] = await Promise.all([
+    api('GET', '/api/months/' + selected),
+    useActuals ? api('GET', `/api/months/${selected}/actuals`) : Promise.resolve([]),
+  ]);
+  $('overviewStatusBadge').textContent = STATUS_JA[data.status] || data.status;
+
+  const days = daysOf(selected);
+  const closedSet = new Set(data.effectiveClosedDates || data.closedDates || []);
+  const dayNotes = data.dayNotes || {};
+  const targetStaff = data.staffList || [];
+  const sourceCells = useActuals ? actuals : (data.cells || []);
+  const cellMap = new Map(sourceCells.map((c) => [c.staffId + '|' + c.date, c]));
+  const titleLabel = useActuals ? '実績表' : '体制表（予定）';
+  const facPrefix = cfg && cfg.facilityName ? `${escHtml(cfg.facilityName)} / ` : '';
+  $('overviewHeader').innerHTML = `<h2 style="margin:0">${facPrefix}${escHtml(selected)} ${titleLabel}</h2>` +
+    `<p class="muted" style="margin:4px 0 0"><span class="legend-box" style="background:#fff"></span>勤務 ／ <span class="legend-box" style="background:#e8f0e8"></span>公休 ／ <span class="legend-box" style="background:#fdeeda"></span>有給 ／ <span class="legend-box" style="background:#eee"></span>休み ／ <span class="legend-box" style="background:#f5ebeb"></span>休所</p>`;
+
+  if (!sourceCells.length) {
+    $('overviewBody').innerHTML = `<p class="muted">${useActuals ? '実績データがまだありません。体制表を確定すると作られます。' : 'この月の体制表はまだ生成されていません。「月一覧」から叩き台を生成してください。'}</p>`;
+    return;
+  }
+
+  const headHtml = `<tr><th class="name">職員</th>` + days.map((d) => {
+    const wdIdx = new Date(d + 'T00:00:00Z').getUTCDay();
+    const wd = WD[wdIdx];
+    const isClosed = closedSet.has(d);
+    const cls = isClosed ? 'closed-col' : wdIdx === 0 ? 'wd-sun' : wdIdx === 6 ? 'wd-sat' : '';
+    return `<th class="${cls}">${Number(d.slice(8))}<br>（${wd}）${isClosed ? '<br>休所' : ''}</th>`;
+  }).join('') + '</tr>';
+
+  const noteRowHtml = `<tr class="note-row"><th class="name">備考</th>` + days.map((d) => {
+    const isClosed = closedSet.has(d);
+    const txt = [isClosed ? '休所' : '', dayNotes[d] || ''].filter(Boolean).join('<br>');
+    return `<td class="${isClosed ? 'closed-col' : ''}">${txt}</td>`;
+  }).join('') + '</tr>';
+
+  const rowsHtml = targetStaff.map((s) => `<tr><td class="name" title="${escHtml(staffDisplayName(s))}">${escHtml(staffDisplayName(s))}</td>` + days.map((d) => {
+    const isClosed = closedSet.has(d);
+    const c = cellMap.get(s.id + '|' + d);
+    const cls = c ? `kind-${escHtml(c.kind)}${isClosed && c.kind === 'off' ? ' closed-col' : ''}` : (isClosed ? 'kind-off closed-col' : 'muted');
+    return `<td class="${cls}">${overviewCellHtml(c, data.shiftTypes, isClosed)}</td>`;
+  }).join('') + '</tr>').join('');
+
+  $('overviewBody').innerHTML = `<div class="scroll"><table class="overview-table">${headHtml}${noteRowHtml}${rowsHtml}${headcountRowHtml(days, computeHeadcount(sourceCells, days), closedSet, false)}</table></div>`;
+}
+$('overviewMonthSelect').addEventListener('change', () => {
+  if ($('overviewMonthSelect').value) loadOverview($('overviewMonthSelect').value);
+});
+$('overviewSourceSelect').addEventListener('change', () => loadOverview($('overviewMonthSelect').value));
+$('overviewPrintBtn').addEventListener('click', () => window.print());
+$('overviewPdfBtn').addEventListener('click', () => {
+  if (!currentMonth) return;
+  downloadExport($('overviewSourceSelect').value === 'actuals' ? 'actuals.pdf' : 'schedule.pdf');
+});
+$('overviewXlsxBtn').addEventListener('click', () => {
+  if (!currentMonth) return;
+  downloadExport($('overviewSourceSelect').value === 'actuals' ? 'actuals.xlsx' : 'schedule.xlsx');
+});
+$('overviewBackBtn').addEventListener('click', () => show('months'));
 
 // ---- 職員名簿 ----
 let editingStaffId = null;

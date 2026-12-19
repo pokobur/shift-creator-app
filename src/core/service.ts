@@ -1220,6 +1220,7 @@ export class AppService {
       } else {
         for (const c of m.cells) source[`${c.staffId}|${c.date}`] = c;
       }
+      const hc = dailyHeadcount(useActuals ? monthActuals : m.cells, month);
       const rows: CellValue[][] = [
         ['職員', ...dates.map((d) => dayWithWeekday(d))],
         [
@@ -1234,6 +1235,7 @@ export class AppService {
             return c ? cellLabel(c.kind, c.start, c.end, c.shiftTypeId, c.note, isClosed) : isClosed ? '休所' : '';
           }),
         ]),
+        ['出勤人数', ...dates.map((d) => (closedSet.has(d) ? '-' : (hc[d] ?? 0)))],
       ];
       const buffer = makeXlsx(useActuals ? '実績' : '体制表', rows);
       const contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -1281,7 +1283,7 @@ export class AppService {
 
     if (kind === 'schedule.pdf' || kind === 'actuals.pdf') {
       const useActuals = kind === 'actuals.pdf';
-      const hc = dailyHeadcount(monthActuals, month);
+      const hc = dailyHeadcount(useActuals ? monthActuals : m.cells, month);
       const buffer = await makeSchedulePdf({
         facilityName: data.facilityName,
         month,
@@ -1314,7 +1316,7 @@ export class AppService {
 
     if (kind === 'print.html') {
       const useActuals = sourceParam === 'actuals';
-      const hc = dailyHeadcount(monthActuals, month);
+      const hc = dailyHeadcount(useActuals ? monthActuals : m.cells, month);
       const head = dates.map((d) => `<th>${dayWithWeekday(d)}${closedSet.has(d) ? '<br>休所' : ''}</th>`).join('');
       const notesRow = `<tr><th>備考</th>${dates
         .map((d) => `<td>${escHtml([closedSet.has(d) ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join(' / '))}</td>`)
@@ -1352,7 +1354,7 @@ export class AppService {
         })
         .join('');
       const titleLabel = useActuals ? '実績表' : '体制表（予定）';
-      const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${escHtml(month)} ${titleLabel}・集計（印刷用）</title><style>body{font-family:sans-serif}table{border-collapse:collapse;font-size:11px;margin-bottom:12px}th,td{border:1px solid #999;padding:2px 4px;text-align:center}h1{font-size:16px}h2{font-size:13px}</style></head><body><h1>${escHtml(month)} ${titleLabel}</h1><table><tr><th>職員</th>${head}</tr>${notesRow}${rowsHtml}<tr><th>出勤人数（実績）</th>${dates.map((d) => `<td>${hc[d] ?? 0}</td>`).join('')}</tr></table><h2>職員別集計（実績ベース）</h2><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>公休回数</th><th>休み日数</th><th>有給取得（日）</th><th>有給（時間）</th><th>欠勤日数</th></tr>${sumRows}</table><h2>勤務日ごとの明細</h2><table><tr><th>氏名</th><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>${detailRows}</table></body></html>`;
+      const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${escHtml(month)} ${titleLabel}・集計（印刷用）</title><style>body{font-family:sans-serif}table{border-collapse:collapse;font-size:11px;margin-bottom:12px}th,td{border:1px solid #999;padding:2px 4px;text-align:center}h1{font-size:16px}h2{font-size:13px}</style></head><body><h1>${escHtml(month)} ${titleLabel}</h1><table><tr><th>職員</th>${head}</tr>${notesRow}${rowsHtml}<tr><th>出勤人数</th>${dates.map((d) => `<td>${closedSet.has(d) ? '-' : (hc[d] ?? 0)}</td>`).join('')}</tr></table><h2>職員別集計（実績ベース）</h2><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>公休回数</th><th>休み日数</th><th>有給取得（日）</th><th>有給（時間）</th><th>欠勤日数</th></tr>${sumRows}</table><h2>勤務日ごとの明細</h2><table><tr><th>氏名</th><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>${detailRows}</table></body></html>`;
       return { buffer: Buffer.from(html, 'utf-8'), contentType: 'text/html; charset=utf-8', fileName: 'print.html', disposition: 'inline' };
     }
 

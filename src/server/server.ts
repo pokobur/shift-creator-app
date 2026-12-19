@@ -1020,13 +1020,15 @@ for (const a of store.state.actuals.filter((x) => x.date.startsWith(month))) sou
 } else {
 for (const c of m.cells) source[`${c.staffId}|${c.date}`] = c;
 }
+const hc = dailyHeadcount(useActuals ? store.state.actuals.filter((x) => x.date.startsWith(month)) : m.cells, month);
 const rows: CellValue[][] = [['職員', ...dates.map((d) => dayWithWeekday(d))],
 ['備考', ...dates.map((d) => [closedSet.has(d) ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join(' / '))],
 ...staffList.map((s) => [formatStaffDisplayName(s), ...dates.map((d) => {
 const c = source[`${s.id}|${d}`];
 const isClosed = closedSet.has(d);
 return c? cellLabel(c.kind, c.start, c.end, c.shiftTypeId, c.note, isClosed): isClosed ? '休所' : '';
-})])];
+})]),
+['出勤人数', ...dates.map((d) => (closedSet.has(d) ? '-' : (hc[d] ?? 0)))]];
 const buf = makeXlsx(useActuals? '実績': '体制表', rows);
 res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename="${seg[4]}"`});
 return res.end(buf);
@@ -1059,7 +1061,7 @@ return res.end(buf);
 if (seg[4] === 'schedule.pdf' || seg[4] === 'actuals.pdf') {
 const useActuals = seg[4] === 'actuals.pdf';
 const monthActuals = store.state.actuals.filter((a) => a.date.startsWith(month));
-const hc = dailyHeadcount(monthActuals, month);
+const hc = dailyHeadcount(useActuals ? monthActuals : m.cells, month);
 const buf = await makeSchedulePdf({
 facilityName: store.state.facilityName,
 month,
@@ -1093,7 +1095,7 @@ if (seg[4] === 'print.html') {
 // 土台段階のPDF代替（おたより土台と同じ扱い）。二進PDF生成は引き継ぎ時の実装項目（UD-05）
 const useActuals = url.searchParams.get('source') === 'actuals';
 const monthActuals = store.state.actuals.filter((a) => a.date.startsWith(month));
-const hc = dailyHeadcount(monthActuals, month);
+const hc = dailyHeadcount(useActuals ? monthActuals : m.cells, month);
 const head = dates.map((d) => `<th>${dayWithWeekday(d)}${closedSet.has(d) ? '<br>休所' : ''}</th>`).join('');
 const notesRow = `<tr><th>備考</th>${dates.map((d) => `<td>${escHtml([closedSet.has(d) ? '休所' : '', dayNotes[d] ?? ''].filter(Boolean).join(' / '))}</td>`).join('')}</tr>`;
 const gridMap = useActuals
@@ -1116,7 +1118,7 @@ return `<tr><td>${escHtml(sName)}</td><td>${escHtml(d.date)}</td><td>${escHtml(k
 });
 }).join('');
 const titleLabel = useActuals? '実績表': '体制表（予定）';
-const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${escHtml(month)} ${titleLabel}・集計（印刷用）</title><style>body{font-family:sans-serif}table{border-collapse:collapse;font-size:11px;margin-bottom:12px}th,td{border:1px solid #999;padding:2px 4px;text-align:center}h1{font-size:16px}h2{font-size:13px}</style></head><body><h1>${escHtml(month)} ${titleLabel}</h1><table><tr><th>職員</th>${head}</tr>${notesRow}${rowsHtml}<tr><th>出勤人数（実績）</th>${dates.map((d) => `<td>${hc[d] ?? 0}</td>`).join('')}</tr></table><h2>職員別集計（実績ベース）</h2><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>公休回数</th><th>休み日数</th><th>有給取得（日）</th><th>有給（時間）</th><th>欠勤日数</th></tr>${sumRows}</table><h2>勤務日ごとの明細</h2><table><tr><th>氏名</th><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>${detailRows}</table><p>このページをブラウザの印刷からPDFに保存できます（土台段階の代替）。</p></body></html>`;
+const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${escHtml(month)} ${titleLabel}・集計（印刷用）</title><style>body{font-family:sans-serif}table{border-collapse:collapse;font-size:11px;margin-bottom:12px}th,td{border:1px solid #999;padding:2px 4px;text-align:center}h1{font-size:16px}h2{font-size:13px}</style></head><body><h1>${escHtml(month)} ${titleLabel}</h1><table><tr><th>職員</th>${head}</tr>${notesRow}${rowsHtml}<tr><th>出勤人数</th>${dates.map((d) => `<td>${closedSet.has(d) ? '-' : (hc[d] ?? 0)}</td>`).join('')}</tr></table><h2>職員別集計（実績ベース）</h2><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>公休回数</th><th>休み日数</th><th>有給取得（日）</th><th>有給（時間）</th><th>欠勤日数</th></tr>${sumRows}</table><h2>勤務日ごとの明細</h2><table><tr><th>氏名</th><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>${detailRows}</table><p>このページをブラウザの印刷からPDFに保存できます（土台段階の代替）。</p></body></html>`;
 res.writeHead(200, { 'content-type': 'text/html; charset=utf-8'});
 return res.end(html);
 }

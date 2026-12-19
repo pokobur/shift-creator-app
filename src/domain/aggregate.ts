@@ -120,8 +120,8 @@ export function summarizeDraft(
   return summarizeStaff(asActuals, staff, month, settings);
 }
 
-/** 日ごとの出勤人数（対象月の全日分） */
-export function dailyHeadcount(actuals: ActualCell[], month: string): Record<string, number> {
+/** 日ごとの出勤人数（対象月の全日分）。予定(ScheduleCell)と実績(ActualCell)の両方に対応 */
+export function dailyHeadcount(actuals: Pick<ActualCell, 'date' | 'kind'>[], month: string): Record<string, number> {
   const result: Record<string, number> = {};
   for (const date of monthDates(month)) result[date] = 0;
   for (const c of actuals) {
