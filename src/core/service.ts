@@ -1263,7 +1263,7 @@ export class AppService {
       rows.push([]);
       rows.push(['日ごとの出勤人数', ...dates.map((d) => dayWithWeekday(d))]);
       const hc = dailyHeadcount(monthActuals, month);
-      rows.push(['人数', ...dates.map((d) => hc[d] ?? 0)]);
+      rows.push(['出勤人数', ...dates.map((d) => (closedSet.has(d) ? '-' : (hc[d] ?? 0)))]);
       rows.push([]);
       rows.push(['勤務日ごとの明細']);
       rows.push(['氏名', '日付', '区分', '開始', '終了', '休憩(分)', '実働(分)', '有給']);
@@ -1309,6 +1309,7 @@ export class AppService {
         staffList,
         summaries,
         dailyHeadcount: hc,
+        closedDates: effectiveClosed,
       });
       await saveIfPossible('summary.pdf', 'application/pdf', buffer);
       return { buffer, contentType: 'application/pdf', fileName: 'summary.pdf', disposition: 'attachment' };
@@ -1353,8 +1354,11 @@ export class AppService {
           });
         })
         .join('');
+      const actualHc = dailyHeadcount(monthActuals, month);
+      const hcHeadRow = `<tr><th>日付</th>${dates.map((d) => `<th>${dayWithWeekday(d)}</th>`).join('')}</tr>`;
+      const hcCountRow = `<tr><th>出勤人数</th>${dates.map((d) => `<td>${closedSet.has(d) ? '-' : (actualHc[d] ?? 0)}</td>`).join('')}</tr>`;
       const titleLabel = useActuals ? '実績表' : '体制表（予定）';
-      const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${escHtml(month)} ${titleLabel}・集計（印刷用）</title><style>body{font-family:sans-serif}table{border-collapse:collapse;font-size:11px;margin-bottom:12px}th,td{border:1px solid #999;padding:2px 4px;text-align:center}h1{font-size:16px}h2{font-size:13px}</style></head><body><h1>${escHtml(month)} ${titleLabel}</h1><table><tr><th>職員</th>${head}</tr>${notesRow}${rowsHtml}<tr><th>出勤人数</th>${dates.map((d) => `<td>${closedSet.has(d) ? '-' : (hc[d] ?? 0)}</td>`).join('')}</tr></table><h2>職員別集計（実績ベース）</h2><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>公休回数</th><th>休み日数</th><th>有給取得（日）</th><th>有給（時間）</th><th>欠勤日数</th></tr>${sumRows}</table><h2>勤務日ごとの明細</h2><table><tr><th>氏名</th><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>${detailRows}</table></body></html>`;
+      const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${escHtml(month)} ${titleLabel}・集計（印刷用）</title><style>body{font-family:sans-serif}table{border-collapse:collapse;font-size:11px;margin-bottom:12px}th,td{border:1px solid #999;padding:2px 4px;text-align:center}h1{font-size:16px}h2{font-size:13px}</style></head><body><h1>${escHtml(month)} ${titleLabel}</h1><table><tr><th>職員</th>${head}</tr>${notesRow}${rowsHtml}<tr><th>出勤人数</th>${dates.map((d) => `<td>${closedSet.has(d) ? '-' : (hc[d] ?? 0)}</td>`).join('')}</tr></table><h2>職員別集計（実績ベース）</h2><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>公休回数</th><th>休み日数</th><th>有給取得（日）</th><th>有給（時間）</th><th>欠勤日数</th></tr>${sumRows}</table><h2>日ごとの出勤人数（実績）</h2><table>${hcHeadRow}${hcCountRow}</table><h2>勤務日ごとの明細</h2><table><tr><th>氏名</th><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>${detailRows}</table></body></html>`;
       return { buffer: Buffer.from(html, 'utf-8'), contentType: 'text/html; charset=utf-8', fileName: 'print.html', disposition: 'inline' };
     }
 

@@ -120,6 +120,17 @@ test('Excel・PDF・印刷用HTML の体制表に日ごとの出勤人数行（�
   assert.ok(actHcMatch);
   const actTds = [...actHcMatch[1].matchAll(/<td>(.*?)<\/td>/g)].map((m) => m[1]);
   assert.equal(actTds[3], '1', 'actuals では 1/4 が 1 人になること');
+  assert.ok(actPrint.includes('<h2>日ごとの出勤人数（実績）</h2>'), 'print.html に日ごとの出勤人数表があること');
+
+  // summary.xlsx / summary.pdf の日ごとの出勤人数でも休所日が - 表記になること
+  const sumXlsx = await service.exportFile(uid, '2027-01', 'summary.xlsx');
+  const sumXml = readZipEntry(sumXlsx.buffer, 'xl/worksheets/sheet1.xml').toString('utf-8');
+  assert.ok(sumXml.includes('出勤人数'), 'summary.xlsx に出勤人数行があること');
+  assert.ok(sumXml.includes('1（金）'), 'summary.xlsx に曜日見出しがあること');
+  assert.ok(sumXml.includes('>-<') || sumXml.includes('<t>-</t>'), 'summary.xlsx の休所日が - になること');
+
+  const sumPdf = await service.exportFile(uid, '2027-01', 'summary.pdf');
+  assert.equal(sumPdf.buffer.subarray(0, 5).toString('latin1'), '%PDF-');
 });
 
 let server: Server;
@@ -158,6 +169,7 @@ test('土台サーバー print.html と管理UI（全体表示ナビ・印刷CSS
   await fetch(base + '/api/months/2027-01/generate', { method: 'POST', headers: auth });
   const printHtml = await (await fetch(base + '/api/months/2027-01/export/print.html', { headers: auth })).text();
   assert.ok(printHtml.includes('<tr><th>出勤人数</th>'));
+  assert.ok(printHtml.includes('<h2>日ごとの出勤人数（実績）</h2>'));
   assert.ok(printHtml.includes('<td>-</td>'));
 
   const root = new URL('..', import.meta.url).pathname;
@@ -176,6 +188,8 @@ test('土台サーバー print.html と管理UI（全体表示ナビ・印刷CSS
     assert.ok(html.includes('overview-table'), `${relPath} missing overview-table`);
     assert.ok(html.includes('headcountRowHtml('), `${relPath} missing headcountRowHtml`);
     assert.ok(html.includes('function computeHeadcount('), `${relPath} missing computeHeadcount`);
+    assert.ok(html.includes('class="daily-hc-table"'), `${relPath} missing daily-hc-table`);
+    assert.ok(!html.includes('日:${n}人'), `${relPath} should not contain old text headcount enumeration`);
 
     const scriptMatch = html.match(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/);
     assert.ok(scriptMatch, `${relPath} script tag missing`);

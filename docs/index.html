@@ -1281,7 +1281,7 @@ async function loadMonthDetail(month) {
     ${renderActualGrid(targetStaff, days, actuals, cellMap, isAggregated, data.shiftTypes, closedSet, dayNotes)}
 
     <h4>月次集計（実績ベース）</h4>
-    ${renderSummary(targetStaff, summary)}
+    ${renderSummary(targetStaff, summary, days, closedSet)}
 
     <h4>出力（Excel / PDF）</h4>
     <p class="muted">※出力後に実績を修正しても、すでに出力したファイルは変わりません。最新の集計が必要な場合は再度出力してください。</p>
@@ -1405,16 +1405,28 @@ function renderActualGrid(targetStaff, days, actuals, planMap, isAggregated, shi
     '</table></div>';
 }
 
-function renderSummary(staff, summary) {
+function renderSummary(staff, summary, days, closedSet) {
   const nameOf = (id) => {
     const st = staff.find((s) => s.id === id);
     return st ? staffDisplayName(st) : id;
   };
   const fmt = (min) => `${Math.floor(min / 60)}時間${min % 60}分`;
+  const hcDays = days && days.length ? days : Object.keys(summary.dailyHeadcount || {}).sort();
+  const cs = closedSet || new Set();
+  const hcHead = hcDays.map((d) => {
+    const wdIdx = new Date(d + 'T00:00:00Z').getUTCDay();
+    const isClosed = cs.has(d);
+    const cls = isClosed ? 'closed-col' : wdIdx === 0 ? 'wd-sun' : wdIdx === 6 ? 'wd-sat' : '';
+    return `<th class="${cls}">${Number(d.slice(8))}（${WD[wdIdx]}）</th>`;
+  }).join('');
+  const hcBody = hcDays.map((d) => {
+    const isClosed = cs.has(d);
+    return `<td class="${isClosed ? 'closed-col' : ''}">${isClosed ? '-' : (summary.dailyHeadcount[d] ?? 0)}</td>`;
+  }).join('');
   return '<div class="scroll"><table><tr><th>氏名</th><th>実働時間</th><th>出勤日数</th><th>勤務日数</th><th>公休</th><th>休み</th><th>有給(全日)</th><th>有給(半日)</th><th>有給(時間)</th><th>欠勤</th></tr>' +
     summary.staff.map((s) => `<tr><td>${escHtml(nameOf(s.staffId))}</td><td>${fmt(s.totalActualMinutes)}</td><td>${s.attendanceDays}</td><td>${s.workDays}</td><td>${s.publicHolidays}</td><td>${s.offDays ?? 0}</td><td>${s.leaveFullDays}</td><td>${s.leaveHalfDays}</td><td>${s.leaveHoursTotal}</td><td>${s.absentDays}</td></tr>`).join('') + '</table></div>' +
-    '<p class="muted">日ごとの出勤人数: ' + Object.entries(summary.dailyHeadcount).map(([d, n]) => `${Number(d.slice(8))}日:${n}人`).join(' / ') + '</p>' +
-    '<details><summary>勤務日ごとの明細を表示</summary>' +
+    `<h5 style="margin:10px 0 4px">日ごとの出勤人数（実績）</h5><div class="scroll"><table class="daily-hc-table"><tr><th class="name">日付</th>${hcHead}</tr><tr class="headcount-row"><th class="name">出勤人数</th>${hcBody}</tr></table></div>` +
+    '<details style="margin-top:8px"><summary>勤務日ごとの明細を表示</summary>' +
     summary.staff.map((s) => `<h5>${escHtml(nameOf(s.staffId))}</h5><div class="scroll"><table><tr><th>日付</th><th>区分</th><th>開始</th><th>終了</th><th>休憩</th><th>実働</th><th>有給</th></tr>` +
       (s.details || []).map((d) => `<tr><td>${escHtml(d.date)}</td><td>${escHtml(KIND_JA[d.kind] || d.kind)}</td><td>${escHtml(d.start || '')}</td><td>${escHtml(d.end || '')}</td><td>${d.breakMinutes}分${d.breakOverridden ? '（上書き）' : ''}</td><td>${fmt(d.actualMinutes)}</td><td>${escHtml(d.leaveUnit === 'full' ? '全日' : d.leaveUnit === 'half' ? '半日' : d.leaveUnit === 'hours' ? `${d.leaveHours ?? 0}時間` : '')}</td></tr>`).join('') +
       '</table></div>').join('') +

@@ -226,6 +226,7 @@ export interface SummaryPdfInput {
   staffList: Staff[];
   summaries: StaffMonthlySummary[];
   dailyHeadcount: Record<string, number>;
+  closedDates?: string[];
 }
 
 /** 集計PDF（A4縦向き、職員別月次集計＋日ごとの出勤人数＋勤務日ごとの明細） */
@@ -326,6 +327,7 @@ export function makeSummaryPdf(input: SummaryPdfInput): Promise<Buffer> {
   y += 16;
 
   const dates = monthDates(input.month);
+  const closedSet = new Set(input.closedDates ?? []);
   const chunks = [dates.slice(0, 16), dates.slice(16)];
   for (const chunk of chunks) {
     if (!chunk.length) continue;
@@ -341,7 +343,7 @@ export function makeSummaryPdf(input: SummaryPdfInput): Promise<Buffer> {
     );
     y += 18;
     drawRow(
-      [{ w: labelW, text: '人数' }, ...chunk.map((d) => ({ w: cellW, text: String(input.dailyHeadcount[d] ?? 0) }))],
+      [{ w: labelW, text: '出勤人数' }, ...chunk.map((d) => ({ w: cellW, text: closedSet.has(d) ? '-' : String(input.dailyHeadcount[d] ?? 0) }))],
       y,
       16,
       '#ffffff',
