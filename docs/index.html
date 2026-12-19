@@ -57,6 +57,12 @@
   .price-big { font-size: 20px; font-weight: bold; color: #366a42; margin: 4px 0; }
   .legal-links { margin-top: 10px; font-size: 12px; color: #666; }
   .legal-links a { color: #3d754c; text-decoration: underline; }
+  .auth-card { max-width: 440px; margin: 24px auto; padding: 20px; }
+  .auth-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+  .auth-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .auth-field input { width: 100%; padding: 8px 10px; font-size: 14px; }
+  .auth-submit { width: 100%; padding: 9px 14px; font-size: 14px; font-weight: bold; }
+  .auth-switch { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e6e6e6; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .closed-col { background: #f5ebeb !important; }
   .note-row th, .note-row td { background: #fafaf7; font-size: 11px; color: #444; max-width: 90px; white-space: normal; word-break: break-word; }
   .day-chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -128,18 +134,47 @@
     </div>
   </section>
 
-  <section id="loginView" style="display:none">
-    <h2>施設ログイン（メール＋パスワード）</h2>
-    <div class="row">
-      <label>メールアドレス <input type="email" id="loginEmail" style="width:260px" placeholder="admin@example.com"></label>
-      <label>パスワード <input type="password" id="loginPassword" style="width:200px"></label>
+  <section id="loginView" class="auth-card" style="display:none">
+    <div id="loginPane">
+      <h2>施設ログイン</h2>
+      <form id="loginForm" class="auth-form" novalidate>
+        <label class="auth-field">メールアドレス
+          <input type="email" id="loginEmail" autocomplete="email" placeholder="admin@example.com">
+        </label>
+        <label class="auth-field">パスワード
+          <input type="password" id="loginPassword" autocomplete="current-password">
+        </label>
+        <div class="err" id="loginErr" role="alert"></div>
+        <button type="submit" class="primary auth-submit" id="loginBtn">ログイン</button>
+      </form>
+      <div class="auth-switch">
+        <span class="muted">はじめてご利用の方は</span>
+        <button type="button" id="goToRegisterBtn">初回アカウントを作成</button>
+      </div>
     </div>
-    <div class="row">
-      <button class="primary" id="loginBtn">ログイン</button>
-      <button id="registerBtn">初回アカウントを作成</button>
-      <span class="err" id="loginErr"></span>
+
+    <div id="registerPane" style="display:none">
+      <h2>初回アカウントを作成</h2>
+      <form id="registerForm" class="auth-form" novalidate>
+        <label class="auth-field">メールアドレス
+          <input type="email" id="registerEmail" autocomplete="email" placeholder="admin@example.com">
+        </label>
+        <label class="auth-field">パスワード（6文字以上）
+          <input type="password" id="registerPassword" autocomplete="new-password" minlength="6" placeholder="6文字以上で入力">
+        </label>
+        <label class="auth-field">パスワード確認
+          <input type="password" id="registerPasswordConfirm" autocomplete="new-password" minlength="6" placeholder="もう一度入力してください">
+        </label>
+        <div class="err" id="registerErr" role="alert"></div>
+        <button type="submit" class="primary auth-submit" id="registerBtn">アカウントを作成</button>
+      </form>
+      <div class="auth-switch">
+        <span class="muted">すでにアカウントをお持ちの方は</span>
+        <button type="button" id="backToLoginBtn">ログイン画面に戻る</button>
+      </div>
     </div>
-    <p class="muted" id="loginFacilityHint">1施設1アカウントでログインします。自施設のデータのみにアクセスできます。</p>
+
+    <p class="muted" id="loginFacilityHint" style="margin-top:12px">1施設1アカウントでログインします。自施設のデータのみにアクセスできます。</p>
     <p class="legal-links">ご利用前に <a href="https://www.plyo.blog/shift-terms/" target="_blank" rel="noopener noreferrer">利用規約</a> ・ <a href="https://www.plyo.blog/shift-privacy-policy/" target="_blank" rel="noopener noreferrer">プライバシーポリシー</a> をご確認ください。</p>
   </section>
 
@@ -641,6 +676,10 @@ async function initFirebaseApp() {
     currentUser = user;
     if (user) {
       $('loginErr').textContent = '';
+      $('registerErr').textContent = '';
+      $('loginPassword').value = '';
+      $('registerPassword').value = '';
+      $('registerPasswordConfirm').value = '';
       void handlePostAuthEntry();
     } else {
       billingSummary = null;
@@ -649,6 +688,7 @@ async function initFirebaseApp() {
       $('nav').style.display = 'none';
       document.body.classList.remove('overview-mode');
       for (const v of ['months', 'overview', 'staff', 'settings', 'leave']) $(v + 'View').style.display = 'none';
+      setAuthMode('login', false);
       $('loginView').style.display = '';
     }
   });
@@ -674,6 +714,7 @@ async function api(method, path, body) {
   const json = await res.json().catch(() => null);
   if (res.status === 401) {
     if (fbAuth) await signOut(fbAuth);
+    setAuthMode('login', false);
     $('loginErr').textContent = 'セッションが切れました。再度ログインしてください。';
     throw new Error('セッションが切れました');
   }
@@ -965,17 +1006,101 @@ function show(view) {
 document.querySelectorAll('#nav button[data-view]').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
 $('logout').addEventListener('click', async () => { if (fbAuth) await signOut(fbAuth); });
 
-$('loginBtn').addEventListener('click', async () => {
+function formatAuthError(err, fallbackPrefix) {
+  const code = err && typeof err === 'object' && 'code' in err ? String(err.code || '') : '';
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'メールアドレスの形式が正しくありません。';
+    case 'auth/user-disabled':
+      return 'このアカウントは無効になっています。';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'メールアドレスまたはパスワードが正しくありません。';
+    case 'auth/email-already-in-use':
+      return 'このメールアドレスはすでに登録されています。ログインをお試しください。';
+    case 'auth/weak-password':
+      return 'パスワードは6文字以上で入力してください。';
+    case 'auth/too-many-requests':
+      return '試行回数が多いため一時的に制限されています。少し時間を置いてからお試しください。';
+    case 'auth/network-request-failed':
+      return 'ネットワークに接続できませんでした。通信環境をご確認ください。';
+    default:
+      return `${fallbackPrefix}: ${(err && err.message) || err}`;
+  }
+}
+
+function validateRegisterInput(email, password, passwordConfirm) {
+  if (!String(email || '').trim()) return 'メールアドレスを入力してください。';
+  if (!password || String(password).length < 6) return 'パスワードは6文字以上で入力してください。';
+  if (password !== passwordConfirm) return 'パスワードとパスワード確認が一致しません。';
+  return '';
+}
+
+function setAuthMode(mode, clearErr = true) {
+  const isRegister = mode === 'register';
+  $('loginPane').style.display = isRegister ? 'none' : '';
+  $('registerPane').style.display = isRegister ? '' : 'none';
+  if (isRegister) {
+    const typedEmail = $('loginEmail').value.trim();
+    if (typedEmail && !$('registerEmail').value.trim()) $('registerEmail').value = typedEmail;
+  }
+  $('loginPassword').value = '';
+  $('registerPassword').value = '';
+  $('registerPasswordConfirm').value = '';
+  if (clearErr) {
+    $('loginErr').textContent = '';
+    $('registerErr').textContent = '';
+  } else {
+    $(isRegister ? 'loginErr' : 'registerErr').textContent = '';
+  }
+}
+
+$('goToRegisterBtn').addEventListener('click', () => setAuthMode('register', true));
+$('backToLoginBtn').addEventListener('click', () => setAuthMode('login', true));
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
   $('loginErr').textContent = '';
+  const email = $('loginEmail').value.trim();
+  const password = $('loginPassword').value;
+  if (!email) {
+    $('loginErr').textContent = 'メールアドレスを入力してください。';
+    return;
+  }
+  if (!password) {
+    $('loginErr').textContent = 'パスワードを入力してください。';
+    return;
+  }
+  $('loginBtn').disabled = true;
   try {
-    await signInWithEmailAndPassword(fbAuth, $('loginEmail').value.trim(), $('loginPassword').value);
-  } catch (e) { $('loginErr').textContent = 'ログインできませんでした: ' + (e.message || e); }
+    await signInWithEmailAndPassword(fbAuth, email, password);
+  } catch (err) {
+    $('loginErr').textContent = formatAuthError(err, 'ログインできませんでした');
+  } finally {
+    $('loginBtn').disabled = false;
+  }
 });
-$('registerBtn').addEventListener('click', async () => {
-  $('loginErr').textContent = '';
+
+$('registerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('registerErr').textContent = '';
+  const email = $('registerEmail').value.trim();
+  const password = $('registerPassword').value;
+  const passwordConfirm = $('registerPasswordConfirm').value;
+  const validationErr = validateRegisterInput(email, password, passwordConfirm);
+  if (validationErr) {
+    $('registerErr').textContent = validationErr;
+    return;
+  }
+  $('registerBtn').disabled = true;
   try {
-    await createUserWithEmailAndPassword(fbAuth, $('loginEmail').value.trim(), $('loginPassword').value);
-  } catch (e) { $('loginErr').textContent = '作成できませんでした: ' + (e.message || e); }
+    await createUserWithEmailAndPassword(fbAuth, email, password);
+  } catch (err) {
+    $('registerErr').textContent = formatAuthError(err, '作成できませんでした');
+  } finally {
+    $('registerBtn').disabled = false;
+  }
 });
 
 function daysOf(month) {

@@ -411,3 +411,62 @@ test('組み込みFirebase接続設定と通常導線からの接続設定画面
   );
   assert.equal(staffApiFromQuery, 'https://asia-northeast1-shift-creator-app-42969.cloudfunctions.net/api');
 });
+
+test('ログイン画面と新規登録画面の分離・パスワード確認バリデーション・利用規約リンク表示', () => {
+  const root = new URL('..', import.meta.url).pathname;
+  const indexHtml = readFileSync(join(root, 'docs/index.html'), 'utf-8');
+  const loginViewMatch = indexHtml.match(/<section id="loginView"[\s\S]*?<\/section>/);
+  assert.ok(loginViewMatch, '#loginView not found');
+  const loginView = loginViewMatch[0];
+
+  const loginPaneMatch = loginView.match(/<div id="loginPane">([\s\S]*?)<\/div>\s*<div id="registerPane"/);
+  assert.ok(loginPaneMatch, '#loginPane not found');
+  const loginPane = loginPaneMatch[0];
+
+  const registerPaneMatch = loginView.match(/<div id="registerPane"[^>]*>([\s\S]*?)<\/div>\s*<p class="muted"/);
+  assert.ok(registerPaneMatch, '#registerPane not found');
+  const registerPane = registerPaneMatch[0];
+
+  // 1. 初期表示はログインペインのみ（登録ペインは display:none）
+  assert.ok(!/<div id="loginPane"[^>]*display:\s*none/.test(loginView));
+  assert.ok(/<div id="registerPane"[^>]*style="display:none"/.test(loginView));
+
+  // 2. ログインペインにはメール・パスワード・ログイン・初回アカウント作成ボタンがあり、登録ボタンや確認欄はない
+  assert.ok(loginPane.includes('id="loginEmail"'));
+  assert.ok(loginPane.includes('id="loginPassword"'));
+  assert.ok(loginPane.includes('id="loginBtn"'));
+  assert.ok(loginPane.includes('id="goToRegisterBtn"'));
+  assert.ok(!loginPane.includes('id="registerBtn"'));
+  assert.ok(!loginPane.includes('id="registerPasswordConfirm"'));
+
+  // 3. 新規登録ペインにはメール・パスワード・パスワード確認・アカウント作成・ログイン画面に戻る導線がある
+  assert.ok(registerPane.includes('id="registerEmail"'));
+  assert.ok(registerPane.includes('id="registerPassword"'));
+  assert.ok(registerPane.includes('id="registerPasswordConfirm"'));
+  assert.ok(registerPane.includes('id="registerBtn"'));
+  assert.ok(registerPane.includes('id="backToLoginBtn"'));
+
+  // 4. 利用規約・プライバシーポリシーリンクが loginPane / registerPane の外（両画面共通領域）に配置されていること
+  const afterRegisterPane = loginView.slice(loginView.indexOf('<p class="muted" id="loginFacilityHint"'));
+  assert.ok(afterRegisterPane.includes('href="https://www.plyo.blog/shift-terms/" target="_blank" rel="noopener noreferrer"'));
+  assert.ok(afterRegisterPane.includes('href="https://www.plyo.blog/shift-privacy-policy/" target="_blank" rel="noopener noreferrer"'));
+
+  // 5. validateRegisterInput がパスワード不一致等を正しくエラー判定し、登録送信時はエラーなら登録APIを呼ばないこと
+  const validateFnMatch = indexHtml.match(/function validateRegisterInput[\s\S]*?\n\}/);
+  assert.ok(validateFnMatch, 'validateRegisterInput not found');
+  const runValidate = (email: string, pw: string, pwConfirm: string) =>
+    vm.runInNewContext(`${validateFnMatch[0]}\nvalidateRegisterInput(email, pw, pwConfirm);`, { email, pw, pwConfirm });
+
+  assert.equal(runValidate('', 'secret123', 'secret123'), 'メールアドレスを入力してください。');
+  assert.equal(runValidate('a@example.com', '12345', '12345'), 'パスワードは6文字以上で入力してください。');
+  assert.equal(runValidate('a@example.com', 'secret123', 'secret999'), 'パスワードとパスワード確認が一致しません。');
+  assert.equal(runValidate('a@example.com', 'secret123', 'secret123'), '');
+
+  const registerSubmitMatch = indexHtml.match(/\$\('registerForm'\)\.addEventListener\('submit'[\s\S]*?\n\}\);/);
+  assert.ok(registerSubmitMatch, 'registerForm submit handler not found');
+  const registerSubmitCode = registerSubmitMatch[0];
+  const validateIdx = registerSubmitCode.indexOf('validateRegisterInput(');
+  const returnIdx = registerSubmitCode.indexOf('return;', validateIdx);
+  const createUserIdx = registerSubmitCode.indexOf('createUserWithEmailAndPassword(');
+  assert.ok(validateIdx > 0 && returnIdx > validateIdx && createUserIdx > returnIdx);
+});
